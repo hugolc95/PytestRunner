@@ -27,6 +27,9 @@ class TreeResultsController(QObject):
         self.update_export_action = QAction('Update Excel analysis…', window)
         self.update_export_action.setToolTip('Refresh an existing workbook while keeping comments, tickets and personal columns')
         self.update_export_action.triggered.connect(lambda: self.exporter.update(window))
+        self.add_comparison_runs_action = QAction('Add runs to Excel comparison…', window)
+        self.add_comparison_runs_action.setToolTip('Add archived runs and compare versions in the same Excel 2016 workbook')
+        self.add_comparison_runs_action.triggered.connect(lambda: self.exporter.add_runs(window))
         self.exporter.busy_changed.connect(self.refresh)
         self._hidden_previous = {}
         self.button = window._quiet('mdi.eraser', 'Clear tree results — saved History is kept', self.clear)
@@ -70,6 +73,8 @@ class TreeResultsController(QObject):
         self.export_action.setEnabled(self.exporter.available(w))
         self.update_export_action.setIcon(self.export_action.icon())
         self.update_export_action.setEnabled(self.export_action.isEnabled())
+        self.add_comparison_runs_action.setIcon(self.export_action.icon())
+        self.add_comparison_runs_action.setEnabled(self.exporter.history_available(w))
         self.export_action.setToolTip(
             'Switch to All tests to export the main tree results' if w.profile_tree_button.isChecked() else
             'An Excel export is already in progress' if self.exporter.worker is not None else

@@ -555,32 +555,41 @@ tree: filled icons come from the latest run, outlined icons from earlier runs.
 The eraser <b>Clear tree results</b> resets the tree without touching
 History.</p>
 <h2>Exporting the tree to Excel</h2>
-<p>Open the tree toolbar's <i>More tree actions</i> menu or right-click in the
-main tree, then choose <b>Export all tree results to Excel…</b>. The IN Groupe
-workbook contains two sheets: <i>Summary</i> and <i>Groups</i>.</p>
-<p><i>Summary</i> gives test and case counts, reader differences and status
-counts per reader. <i>Groups</i> is the expandable tree. Use + / − to expand
-folders and tests, or Ctrl+F to find a test. Parameter cases stay grouped on
-one test row: for example <i>2 PASSED · 1 FAILED</i>. Every case contributes
-to its reader's result. Parent rows show coloured status counts even when
-collapsed. Colours distinguish PASSED, FAILED, ERROR, SKIPPED, NOT RUN and
-No result. <i>NOT RUN</i> means requested but not executed; <i>No result</i>
-means no recorded verdict.</p>
-<p>Edit the blue <i>Jira ticket</i> and <i>Comment</i> columns directly on a
-group, folder or test. A Jira URL keeps its link and displays its ticket key.
-Status cell notes contain source runs, dates, recorded durations and not-run
-reasons. You can add personal columns or sheets. Keep the original headers
-and hidden Element ID column. Use search and outline controls rather than
-sorting individual tree rows, to keep parents with their children.</p>
-<p>Save and close an annotated file, then choose <b>Update Excel analysis…</b>
-in the same tree menu. Notes, tickets and personal columns stay attached to
-their element when the collection order changes. Missing annotated elements
-stay in a separate section. Summary is refreshed. Older workbook formats
-require exporting to a new file; their annotations are never overwritten.</p>
-<p>The export includes all collected tests and readers, including unchecked,
-filtered and collapsed tests, with current and retained verdicts. It runs in
-the background and offers <i>Open Excel</i> when complete. Switch to
-<i>All tests</i> to export the main tree.</p>
+<p>Open <i>More tree actions</i> or right-click in the main tree, then choose
+<b>Export all tree results to Excel…</b>. Select the readers to include.
+The default format is an Excel 2016 comparison (<i>.xlsm</i>); a static
+<i>.xlsx</i> workbook is also available. Both keep the IN Groupe design,
+<i>Summary</i> and expandable <i>Groups</i>. Use + / − or Ctrl+F in the tree.
+Parameterized cases stay grouped on a test row.</p>
+<p>In Excel 2016, enable the workbook's content to use its controls. In
+<i>Summary</i>, set <i>Show</i> to Yes or No for each stored result. All / None
+selects or hides all results. The result columns in Groups and the status
+blocks in Summary adapt to the selection. Comparison is hidden for one result.
+Version labels are editable; each source keeps its run identity, reader and date.</p>
+<p>To add a later run, save and close the file, then choose
+<b>Add runs to Excel comparison…</b> in the same tree menu. Choose the existing
+comparison and archived runs from this project. Readers of the latest run are
+selected together by default; you can choose each separately. An optional
+version label applies to the selected runs. The last workbook is proposed
+again. Imported runs and annotations stay stored; importing the same run twice
+does not create a duplicate. A complete run recognised in the current tree
+and archive uses the same identity.</p>
+<p>The Comparison column distinguishes Different (same cases, different
+verdicts), Cases changed (different parameter cases), and Not in all runs
+(test absent from a source). Not in run, No result and NOT RUN remain separate.
+Repeated executions of one case use their worst recorded verdict, while
+archived execution counters are preserved. A Tree snapshot may contain the
+latest known results from different runs. Up to 32 results can be stored.</p>
+<p>Edit Jira ticket and Comment in Groups, on a group or test row. Jira URLs
+keep their link and display the issue key. Personal columns and sheets are
+preserved when adding runs. Keep the original headers and hidden identifiers.
+Summary is regenerated, retaining Show choices and Version labels; add notes
+in Groups. Source data is embedded and survives history cleanup.</p>
+<p><b>Update Excel analysis…</b> adds current tree results to an existing .xlsm
+comparison; it refreshes a static .xlsx workbook. Older workbook formats
+require a new file. Export uses all collected tests for the chosen readers,
+including unchecked or filtered tests, and runs in the background. It offers
+Open Excel when complete. Exporting does not change the readers for the next run.</p>
 
 """,
     ),

@@ -96,6 +96,7 @@ class TreeToolbarController(QObject):
         w.tree_results.refresh()
         self.menu.addAction(w.tree_results.export_action)
         self.menu.addAction(w.tree_results.update_export_action)
+        self.menu.addAction(w.tree_results.add_comparison_runs_action)
         self.menu.addAction(w.tree_results.action)
         self.menu.addSeparator()
         for button in (w.select_all_button, w.select_none_button,

@@ -30,6 +30,7 @@ META = '_PytestRunner'
 HEADER, FIRST = 6, 7
 SCHEMA = 'Pytest Runner groups 2'
 CORE = ('Group / test', 'Cases', 'Reader differences', 'Jira ticket', 'Comment', 'Element ID')
+REQUIRED = tuple(name for name in CORE if name != 'Reader differences')
 COLORS = {'PASSED': ('DCFCE7', '166534'), 'FAILED': ('FEE2E2', 'B91C1C'),
           'ERROR': ('EDE9FE', '6D28D9'), 'SKIPPED': ('FEF3C7', '92400E'),
           'NOT RUN': ('DBEAFE', '1D4ED8'), 'No result': ('E2E8F0', '475569')}
@@ -196,7 +197,7 @@ def _columns(ws):
     if any(not isinstance(v, str) or not v.strip() for v in labels) or len(set(labels)) != len(labels):
         raise ValueError('Groups needs unique, non-empty column headers on row 6.')
     cols = {value: i for i, value in enumerate(labels, 1)}
-    if not set(CORE).issubset(cols):
+    if not set(REQUIRED).issubset(cols):
         raise ValueError('Keep the original Groups headers and hidden Element ID column to update the workbook.')
     return cols
 
@@ -274,14 +275,15 @@ def _has_notes(saved, custom):
                for name in ('Jira ticket', 'Comment', *custom))
 
 
-def _groups(ws, snapshot, readers, view, saved, old_cols):
-    custom = [name for name in old_cols if name not in CORE and not name.startswith('Result: ')]
-    headers = list(CORE[:3]) + ['Result: ' + name for name in readers] + ['Jira ticket', 'Comment'] + custom + ['Element ID']
+def _groups(ws, snapshot, readers, view, saved, old_cols, compare=None):
+    custom = [name for name in old_cols if name not in CORE and name != 'Comparison' and not name.startswith('Result: ')]
+    compare = len(readers) > 1 if compare is None else compare
+    headers = list(CORE[:2]) + (['Reader differences'] if compare else [])
+    headers += ['Result: ' + name for name in readers] + ['Jira ticket', 'Comment'] + custom + ['Element ID']
     _base(ws, 'Test results · Groups', headers, 'Use + / − to expand groups · Add tickets and comments on the same row')
     cols = _columns(ws)
     ws.column_dimensions['A'].width = 55
     ws.column_dimensions['B'].width = 10
-    ws.column_dimensions['C'].width = 21
     ws.column_dimensions[letter(cols['Comment'])].width = 48
     ws.column_dimensions[letter(cols['Element ID'])].hidden = True
     ws.freeze_panes = 'B7'
@@ -292,26 +294,32 @@ def _groups(ws, snapshot, readers, view, saved, old_cols):
         r = _row(ws, [None] * len(headers))
         _text(ws.cell(r, 1), line.name)
         ws.cell(r, 2, line.cases)
-        ws.cell(r, 3, line.differences)
+        if 'Reader differences' in cols:
+            ws.cell(r, cols['Reader differences'], line.differences)
         _text(ws.cell(r, cols['Element ID']), line.key)
         ws.row_dimensions[r].outlineLevel = min(line.depth, 7)
         ws.row_dimensions[r].height = 34
         ws.cell(r, 1).alignment = Alignment(horizontal='left', indent=min(line.depth, 15), vertical='center', wrap_text=True)
         if line.key.startswith('group:'):
-            for c in (1, 2, 3):
+            for name in ('Group / test', 'Cases', 'Reader differences'):
+                if name not in cols:
+                    continue
+                c = cols[name]
                 ws.cell(r, c).font = Font(name='Aptos', size=11, bold=True, color=BLUE)
                 ws.cell(r, c).fill = PatternFill('solid', fgColor='EAF0FA')
-        if line.differences:
-            ws.cell(r, 3).fill = PatternFill('solid', fgColor='FFEDD5')
-            ws.cell(r, 3).font = Font(name='Aptos', size=11, bold=True, color='9A3412')
+        if line.differences and 'Reader differences' in cols:
+            c = cols['Reader differences']
+            ws.cell(r, c).fill = PatternFill('solid', fgColor='FFEDD5')
+            ws.cell(r, c).font = Font(name='Aptos', size=11, bold=True, color='9A3412')
         if line.note:
             ws.cell(r, 1).comment = Comment(line.note, 'Pytest Runner')
-        for c, counts in enumerate(line.statuses, 4):
+        for index, counts in enumerate(line.statuses):
+            c = cols['Result: ' + readers[index]]
             cell = ws.cell(r, c)
             _status(cell, counts)
             notes = []
             for case in line.sources[:50]:
-                result = case.results[c - 4]
+                result = case.results[index]
                 notes.append(f'{case.nodeid}\n{result.status.label if result.status else "No result"}' +
                     (f' · {result.duration:g}s' if valid_duration(result.duration) else '') +
                     (f'\nRun: {result.run_id} · {result.at}' if result.run_id else '') +
@@ -346,14 +354,16 @@ def _groups(ws, snapshot, readers, view, saved, old_cols):
             _text(ws.cell(r, cols['Element ID']), key)
             ws.row_dimensions[r].outlineLevel = 1
             ws.row_dimensions[r].height = old['Comment'].parent.row_dimensions[old['Comment'].row].height or 34
-            for c in range(4, 4 + len(readers)):
+            for reader in readers:
+                c = cols['Result: ' + reader]
                 _text(ws.cell(r, c), 'Not collected')
                 ws.cell(r, c).fill = PatternFill('solid', fgColor='E2E8F0')
             for name in ('Jira ticket', 'Comment', *custom):
                 _restore(ws.cell(r, cols[name]), old[name])
             _ticket(ws.cell(r, cols['Jira ticket']))
     ws.sheet_format.outlineLevelRow = min(max(line.depth for line in view), 7)
-    _text(ws['A3'], f'{sum(line.key.startswith("test:") for line in view)} tests · {len(readers)} readers · {snapshot.at}')
+    reader_label = 'reader' if len(readers) == 1 else 'readers'
+    _text(ws['A3'], f'{sum(line.key.startswith("test:") for line in view)} tests · {len(readers)} {reader_label} · {snapshot.at}')
     return cols, retained
 
 
@@ -368,16 +378,20 @@ def _summary(ws, snapshot, tests, readers, view, groups, cols, retained):
     tickets = sum(bool(groups.cell(r, cols['Jira ticket']).value) for r in range(7, end + 1))
     comments = sum(bool(groups.cell(r, cols['Comment']).value) for r in range(7, end + 1))
     metrics = [('Tests', sum(line.key.startswith('test:') for line in view), 'Parameterized cases are grouped on one test row.'),
-               ('Collected cases', len(tests), 'Every case contributes to the reader results.'),
-               ('Tests with reader differences', sum(line.differences > 0 for line in view if line.key.startswith('test:')), ''),
-               ('Rows with a Jira ticket', None, ''), ('Rows with a comment', None, ''),
-               ('Collection errors', sum(bool(row.note) for row in snapshot.rows), ''),
-               ('Unavailable notes', retained, '')]
+               ('Collected cases', len(tests), 'Every case contributes to the reader results.')]
+    if len(readers) > 1:
+        metrics.append(('Tests with reader differences', sum(line.differences > 0 for line in view if line.key.startswith('test:')), ''))
+    metrics += [('Rows with a Jira ticket', None, ''), ('Rows with a comment', None, ''),
+                ('Collection errors', sum(bool(row.note) for row in snapshot.rows), ''),
+                ('Unavailable notes', retained, '')]
+    caches = {}
     for values in metrics:
         r = _row(ws, values)
         ws.row_dimensions[r].height = 28
-    ws['B10'] = f'=COUNTIF({span("Jira ticket")},"?*")'
-    ws['B11'] = f'=COUNTIF({span("Comment")},"?*")'
+        if values[0] in ('Rows with a Jira ticket', 'Rows with a comment'):
+            name, count = ('Jira ticket', tickets) if values[0] == 'Rows with a Jira ticket' else ('Comment', comments)
+            ws.cell(r, 2, f'=COUNTIF({span(name)},"?*")')
+            caches[f'B{r}'] = count
     ws['A15'] = 'Open Groups'; ws['A15'].hyperlink = "#'Groups'!A6"; ws['A15'].style = 'Hyperlink'
     r = 17
     for c, value in enumerate(['Status'] + readers, 1):
@@ -394,7 +408,7 @@ def _summary(ws, snapshot, tests, readers, view, groups, cols, retained):
         'Save and close this file before using Update Excel analysis… in Pytest Runner.'), 25):
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=max(3, len(readers) + 1))
         _text(ws.cell(r, 1), text); ws.cell(r, 1).alignment = WRAP
-    return {'B10': tickets, 'B11': comments}
+    return caches
 
 
 def export_analysis_xlsx(destination, snapshot, entries=()):

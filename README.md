@@ -1,5 +1,52 @@
 # Pytest Runner GUI
 
+## Comparaison dynamique pour Excel 2016 — branche d’essai
+
+**Export all tree results to Excel…** propose désormais un fichier **`.xlsm`**.
+Choisir les readers à inclure dans l’export. Le classeur garde uniquement
+**Summary** et **Groups** comme onglets visibles, avec les tickets Jira et
+commentaires sur les lignes de groupes et de tests. Les cas paramétrés
+restent regroupés sur leur test.
+
+Dans Excel 2016, activer le contenu du classeur pour utiliser ses contrôles :
+
+- Dans **Summary**, mettre **Show** à **Yes** ou **No** pour chaque résultat.
+  **All / None** permet de sélectionner ou masquer tous les résultats.
+- Les colonnes de **Groups** et les bilans du Summary s’adaptent à cette
+  sélection. Avec un seul résultat, la comparaison est masquée.
+- Les libellés **Version** sont modifiables. Chaque source conserve son
+  identité de run, son reader et sa date, même si les libellés se ressemblent.
+
+Pour ajouter une exécution ultérieure, fermer le classeur puis choisir
+**Add runs to Excel comparison…** dans le menu du tree. Sélectionner un ou
+plusieurs runs archivés du même projet ; les readers du dernier run sont
+proposés ensemble. Un libellé de version commun peut être donné à cet ajout.
+Le dernier classeur utilisé est proposé à nouveau. Les anciens runs et les
+annotations sont conservés ; un résultat déjà importé ne crée pas de doublon.
+Un run complet reconnu dans le tree et dans l’historique partage la même identité.
+
+La colonne **Comparison** distingue **Different** (verdicts différents sur
+les mêmes cas), **Cases changed** (paramètres ajoutés ou retirés) et **Not in
+all runs** (test absent d’une source). **Not in run**, **No result** et
+**NOT RUN** restent distincts. Les répétitions d’un même cas sont regroupées
+par leur pire verdict ; les compteurs d’exécution archivés restent conservés.
+Un instantané **Tree snapshot** peut réunir des résultats de runs différents.
+
+Les données importées restent intégrées au fichier, indépendantes du futur
+nettoyage de l’historique. Le classeur accepte jusqu’à **32 résultats stockés**.
+Pour conserver ses annotations lors des ajouts, garder les titres d’origine
+et les identifiants techniques masqués. Annoter dans **Groups** : le Summary
+est régénéré, en conservant les choix Show et les libellés Version. L’ajout
+se fait en arrière-plan et propose ensuite **Open Excel**.
+
+Le format **`.xlsx`** reste disponible pour un export sans contrôles VBA.
+Les macros `.xlsm` sont embarquées : aucun import de module VBA à faire.
+Leur source se trouve dans `runner/report_assets/vba/`. Pour régénérer le
+projet binaire : installer `ms-ovba==0.0.1`, `ms-cfb==0.0.6`,
+`ms-ovba-compression==1.0.1`, `ms-ovba-crypto==2.0.1`, puis lancer
+`python scripts/build_excel_vba.py`. Ces outils servent uniquement au build,
+pas au lancement de Pytest Runner.
+
 ## Excel simplifié : Summary et Groups — branche d’essai
 
 Le menu **…** du tree et son clic droit proposent **Export all tree results
@@ -8,6 +55,12 @@ to Excel…**. Le classeur IN Groupe contient deux onglets :
 - **Summary** : bilan des tests, des cas collectés et des statuts par reader.
 - **Groups** : l’arborescence dépliable avec **+/−**, les résultats par reader,
   les écarts, le **ticket Jira** et le **commentaire** sur chaque ligne.
+
+À l’export comme à l’actualisation, choisir les readers à inclure dans le
+classeur. Les colonnes de résultats et le Summary s’adaptent à ce choix.
+Avec un seul reader, la colonne et le bilan de comparaison disparaissent.
+Changer les readers du classeur conserve les tickets et commentaires ; ce
+choix ne modifie pas les readers sélectionnés pour lancer les tests.
 
 L’arbre s’arrête au test : ses cas paramétrés sont regroupés dans sa ligne,
 sans lignes supplémentaires pour les paramètres. Par exemple, un test avec
@@ -30,7 +83,7 @@ Conserver la colonne technique **Element ID** masquée et les titres d’origine
 
 Les anciens classeurs gardent leur contenu : exporter dans un **nouveau
 fichier** pour obtenir ce format simplifié. L’export comprend toute la
-collection, indépendamment des cases cochées et de la recherche, et se fait
+collection pour les readers choisis, indépendamment des cases de tests cochées et de la recherche, et se fait
 en arrière-plan. Depuis les sources : `pip install -r requirements.txt`.
 
 ## Export Excel des résultats conservés dans le tree — v1.9.0

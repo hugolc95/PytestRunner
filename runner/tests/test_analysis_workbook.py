@@ -155,6 +155,51 @@ def test_new_reader_and_status_change_refresh_colors_without_erasing_notes(snaps
     assert ws.cell(8, c['Comment']).value == 'Keep note'
 
 
+def select_readers(snapshot, positions):
+    return replace(snapshot, readers=tuple(snapshot.readers[i] for i in positions), rows=tuple(
+        replace(row, results=tuple(row.results[i] for i in positions)) if row.nodeid else row for row in snapshot.rows))
+
+
+@pytest.mark.parametrize('positions', [(0,), (1,), (1, 0)])
+def test_columns_summary_and_result_notes_match_the_chosen_readers(snapshot, tmp_path, positions):
+    path = tmp_path / 'groups.xlsx'
+    selected = select_readers(snapshot, positions)
+    export_analysis_xlsx(path, selected)
+    book = load_workbook(path, data_only=True)
+    ws = book['Groups']; c = columns(ws)
+    assert [h for h in c if h.startswith('Result: ')] == ['Result: ' + r.name for r in selected.readers]
+    assert ('Reader differences' in c) == (len(positions) > 1)
+    labels = [book['Summary'].cell(r, 1).value for r in range(7, 14)]
+    assert ('Tests with reader differences' in labels) == (len(positions) > 1)
+    assert [book['Summary'].cell(17, i + 2).value for i in range(len(positions))] == [r.name for r in selected.readers]
+    if positions == (1,):
+        assert ws['C8'].value == '1 ERROR · 1 PASSED'
+        assert 'Native crash' in ws['C8'].comment.text
+        assert book['Summary']['B9'].value == 0  # Tickets, pas une comparaison sans objet.
+    assert ws.max_column == len(positions) + (6 if len(positions) > 1 else 5)
+
+
+def test_changing_reader_selection_adds_and_removes_columns_without_losing_annotations(snapshot, tmp_path):
+    path = tmp_path / 'groups.xlsx'
+    export_analysis_xlsx(path, snapshot)
+    def annotate(book, ws, c):
+        ws.cell(8, c['Comment'], 'Keep HMAC note')
+        ws.cell(8, c['Jira ticket'], 'https://jira.example.test/browse/APP-12')
+        ws.cell(6, ws.max_column + 1, 'Owner')
+        ws.cell(8, ws.max_column, 'Alice')
+    edit(path, annotate)
+    for positions in ((1,), (0,), (1, 0)):
+        export_analysis_xlsx(path, select_readers(snapshot, positions))
+        book = load_workbook(path, data_only=True); ws = book['Groups']; c = columns(ws)
+        assert ws.cell(8, c['Comment']).value == 'Keep HMAC note'
+        assert ws.cell(8, c['Jira ticket']).value == 'APP-12'
+        assert ws.cell(8, c['Owner']).value == 'Alice'
+        assert ('Reader differences' in c) == (len(positions) > 1)
+        summary = {row[0]: row[1] for row in list(book['Summary'].values)[6:13]}
+        assert summary['Rows with a Jira ticket'] == 1
+        assert summary['Rows with a comment'] == 1
+
+
 @pytest.mark.parametrize('bad', ['duplicate', 'project', 'old_format', 'missing_id'])
 def test_invalid_update_does_not_overwrite_original(snapshot, tmp_path, bad):
     path = tmp_path / 'groups.xlsx'

@@ -3726,6 +3726,7 @@ class MainWindow(QMainWindow):
             self.tree_results.refresh()
             menu.addAction(self.tree_results.export_action)
             menu.addAction(self.tree_results.update_export_action)
+            menu.addAction(self.tree_results.add_comparison_runs_action)
             menu.addAction(self.tree_results.action)
         return menu
 
