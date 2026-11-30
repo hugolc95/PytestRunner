@@ -1,6 +1,6 @@
 # Pytest Runner GUI
 
-## Rapport de qualification — branche d'essai
+## Rapport de qualification par reader — v1.10.0
 
 Le rapport de qualification rassemble, pour un ou plusieurs readers, les runs
 déjà faits groupe par groupe : rien n'est relancé. Dans **All tests**, ouvrir
