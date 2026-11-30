@@ -1,23 +1,13 @@
 """Ecriture Excel hors du fil UI ; l'instantane ne contient aucun objet Qt."""
 from PySide6.QtCore import QThread
-from pathlib import Path
 
-from runner.domain.analysis_workbook import export_analysis_xlsx
-
-
-def export_tree_results_xlsx(destination, snapshot, entries=()):
-    destination = Path(destination)
-    if destination.suffix.lower() == '.xlsm':
-        from runner.domain.comparison_sources import tree_sources
-        from runner.domain.excel_comparison import export_comparison_xlsm
-        return export_comparison_xlsm(destination, tree_sources(snapshot, entries=entries))
-    return export_analysis_xlsx(destination, snapshot, entries)
+from runner.domain.tree_results_export import export_tree_results_xlsx
 
 
 class TreeResultsExportWorker(QThread):
     def __init__(self, destination, snapshot, entries=(), parent=None):
         super().__init__(parent)
-        self.destination = Path(destination)
+        self.destination = destination
         self.snapshot = snapshot
         self.entries = tuple(entries)
         self.result = (False, 'Tree export did not complete.')
@@ -30,18 +20,32 @@ class TreeResultsExportWorker(QThread):
         except Exception as exc:
             self.result = (False, f'{type(exc).__name__}: {exc}')
 
+    def summary(self):
+        return f'{self.counts[0]} tests exported · {self.counts[1]} with reader differences'
 
-class HistoryComparisonExportWorker(TreeResultsExportWorker):
-    def __init__(self, destination, entries, version='', parent=None):
-        super().__init__(destination, None, entries, parent)
-        self.version = version
+
+class QualificationReportWorker(QThread):
+    """Le rapport lit l'historique deja charge : aucun objet Qt dans le thread."""
+
+    def __init__(self, destination, report, parent=None):
+        super().__init__(parent)
+        self.destination = destination
+        self.report = dict(report)
+        self.result = (False, 'Qualification report did not complete.')
+        self.cover = None
 
     def run(self):
+        from runner.domain.qualification_report import write_report
         try:
-            from runner.domain.comparison_sources import historical_source
-            from runner.domain.excel_comparison import export_comparison_xlsm
-            sources = [historical_source(entry, self.version) for entry in self.entries]
-            self.counts = export_comparison_xlsm(self.destination, sources)
+            self.cover = write_report(self.destination, **self.report)
             self.result = (True, '')
+        except ValueError as exc:
+            # Messages ecrits pour l'utilisateur : pas de nom d'exception.
+            self.result = (False, str(exc))
         except Exception as exc:
             self.result = (False, f'{type(exc).__name__}: {exc}')
+
+    def summary(self):
+        c = self.cover
+        return (f'Coverage {c.percent} % · {c.tests} tests · {c.complete} complete · '
+                f'{c.partial} partial · {c.not_run} not run yet')

@@ -555,42 +555,49 @@ tree: filled icons come from the latest run, outlined icons from earlier runs.
 The eraser <b>Clear tree results</b> resets the tree without touching
 History.</p>
 <h2>Exporting the tree to Excel</h2>
-<p>Open <i>More tree actions</i> or right-click in the main tree, then choose
-<b>Export all tree results to Excel…</b>. Select the readers to include.
-The default format is an Excel 2016 comparison (<i>.xlsm</i>); a static
-<i>.xlsx</i> workbook is also available. Both keep the IN Groupe design,
-<i>Summary</i> and expandable <i>Groups</i>. Use + / − or Ctrl+F in the tree.
-Parameterized cases stay grouped on a test row.</p>
-<p>In Excel 2016, enable the workbook's content to use its controls. In
-<i>Summary</i>, set <i>Show</i> to Yes or No for each stored result. All / None
-selects or hides all results. The result columns in Groups and the status
-blocks in Summary adapt to the selection. Comparison is hidden for one result.
-Version labels are editable; each source keeps its run identity, reader and date.</p>
-<p>To add a later run, save and close the file, then choose
-<b>Add runs to Excel comparison…</b> in the same tree menu. Choose the existing
-comparison and archived runs from this project. Readers of the latest run are
-selected together by default; you can choose each separately. An optional
-version label applies to the selected runs. The last workbook is proposed
-again. Imported runs and annotations stay stored; importing the same run twice
-does not create a duplicate. A complete run recognised in the current tree
-and archive uses the same identity.</p>
-<p>The Comparison column distinguishes Different (same cases, different
-verdicts), Cases changed (different parameter cases), and Not in all runs
-(test absent from a source). Not in run, No result and NOT RUN remain separate.
-Repeated executions of one case use their worst recorded verdict, while
-archived execution counters are preserved. A Tree snapshot may contain the
-latest known results from different runs. Up to 32 results can be stored.</p>
-<p>Edit Jira ticket and Comment in Groups, on a group or test row. Jira URLs
-keep their link and display the issue key. Personal columns and sheets are
-preserved when adding runs. Keep the original headers and hidden identifiers.
-Summary is regenerated, retaining Show choices and Version labels; add notes
-in Groups. Source data is embedded and survives history cleanup.</p>
-<p><b>Update Excel analysis…</b> adds current tree results to an existing .xlsm
-comparison; it refreshes a static .xlsx workbook. Older workbook formats
-require a new file. Export uses all collected tests for the chosen readers,
-including unchecked or filtered tests, and runs in the background. It offers
-Open Excel when complete. Exporting does not change the readers for the next run.</p>
-
+<p>Open the tree toolbar's <i>More tree actions</i> menu or right-click in the
+main tree, then choose <b>Export all tree results to Excel…</b>. The workbook
+contains <i>All results</i>, <i>Differences</i> and <i>Traceability</i> sheets.
+The workbook uses the IN Groupe logo and colours. In <i>All results</i> and
+<i>Differences</i>, use Excel's + / − outline controls on the left to expand
+or collapse folders, files and parameterized tests. Numbered outline levels
+change the detail shown for the whole sheet. Parent rows summarize reader
+statuses and difference counts, even when their children are collapsed.
+It includes every collected test and every reader column, including unchecked,
+filtered and collapsed tests. Current and retained verdicts are exported together.</p>
+<p><i>Differences</i> lists different reader statuses and partial coverage.
+<i>NOT RUN</i> means a requested test was not executed; <i>No result</i> means
+there is no recorded verdict. Tests with no results on any reader stay in
+<i>All results</i>. With one reader there is no reader comparison.</p>
+<p><i>Traceability</i> identifies the source run, date and measured duration
+when available. Archived base YAML fingerprints help identify different run
+configurations; they do not describe per-test YAML overrides. Missing archives
+never erase retained verdicts. Export runs in the background and offers
+<i>Open Excel</i> when complete. Switch to <i>All tests</i> to export the main tree.</p>
+<h2>Qualification report</h2>
+<p>A qualification report gathers the runs you already made on one reader,
+group by group, into one Excel file. Nothing is run again. In <i>All tests</i>,
+open <i>More tree actions</i> or right-click in the tree, then choose
+<b>Qualification report…</b>. Choose the reader and a version label such as
+<i>FW 2.1</i>.</p>
+<p>The dialog lists the archived runs of this project on that reader, newest
+first. <i>Gives to report</i> shows how many tests each checked run still
+supplies: an old run fully run again since gives nothing. Runs with another
+YAML content are marked <i>Other YAML</i> and stay unchecked. Select the first
+run of the version and choose <b>Start from selected run</b> to leave out older
+runs. The coverage line counts tests that are complete, partial or not run yet.</p>
+<p>For each test, the latest checked run wins. Within one run, a repeated test
+keeps its worst verdict and is flagged <i>Unstable</i>. A NOT RUN never replaces
+an earlier verdict. A recent SKIPPED is kept and flagged <i>Was PASSED</i> (or
+the earlier verdict). Parameterized cases are grouped on one test row.</p>
+<p>The workbook has two sheets. <i>Summary</i> shows coverage, verdicts per group
+and the runs included. <i>Results</i> has one row per test with its verdict, the
+run that gave it and the number of tries; cell notes give the details. Type Jira
+tickets and comments in <i>Results</i>, and add your own columns on the right.</p>
+<p>To complete the report later, run the missing groups as usual, save and close
+the workbook, then choose <b>Update qualification report…</b>. New runs with the
+report's YAML are checked; runs you left out stay unchecked. Jira tickets,
+comments and your columns follow each test. Keep the hidden <i>Test ID</i> column.</p>
 """,
     ),
     HelpTopic(

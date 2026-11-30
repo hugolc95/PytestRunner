@@ -12,6 +12,10 @@ from runner.domain.tree_results import TreeResultsStore
 from runner.ui import icons, tokens as t
 
 
+# Le rapport relit l'historique : aucun run supplementaire n'est necessaire.
+QUALIFICATION_TIP = 'Latest verdict of every test from archived runs of this YAML on one reader'
+
+
 class TreeResultsController(QObject):
     def __init__(self, window):
         super().__init__(window)
@@ -22,14 +26,14 @@ class TreeResultsController(QObject):
         from runner.ui.tree_results_export import TreeResultsExporter
         self.exporter = owner.exporter if owner is not self else TreeResultsExporter(host)
         self.export_action = QAction('Export all tree results to Excel…', window)
-        self.export_action.setToolTip('Summary and editable Groups, with reader statuses, Jira tickets and comments')
+        self.export_action.setToolTip('All collected tests and readers, with retained results, differences and provenance')
         self.export_action.triggered.connect(lambda: self.exporter.export(window))
-        self.update_export_action = QAction('Update Excel analysis…', window)
-        self.update_export_action.setToolTip('Refresh an existing workbook while keeping comments, tickets and personal columns')
-        self.update_export_action.triggered.connect(lambda: self.exporter.update(window))
-        self.add_comparison_runs_action = QAction('Add runs to Excel comparison…', window)
-        self.add_comparison_runs_action.setToolTip('Add archived runs and compare versions in the same Excel 2016 workbook')
-        self.add_comparison_runs_action.triggered.connect(lambda: self.exporter.add_runs(window))
+        self.qualification_action = QAction('Qualification report…', window)
+        self.qualification_action.setToolTip(QUALIFICATION_TIP)
+        self.qualification_action.triggered.connect(lambda: self.exporter.qualification(window))
+        self.update_qualification_action = QAction('Update qualification report…', window)
+        self.update_qualification_action.setToolTip('Add newer runs to a report; Jira tickets and comments are kept')
+        self.update_qualification_action.triggered.connect(lambda: self.exporter.update_qualification(window))
         self.exporter.busy_changed.connect(self.refresh)
         self._hidden_previous = {}
         self.button = window._quiet('mdi.eraser', 'Clear tree results — saved History is kept', self.clear)
@@ -71,14 +75,16 @@ class TreeResultsController(QObject):
         self.action.setIcon(self.button.icon())
         self.export_action.setIcon(icons.icon('mdi.file-excel-outline', t.TEXT_MUTED))
         self.export_action.setEnabled(self.exporter.available(w))
-        self.update_export_action.setIcon(self.export_action.icon())
-        self.update_export_action.setEnabled(self.export_action.isEnabled())
-        self.add_comparison_runs_action.setIcon(self.export_action.icon())
-        self.add_comparison_runs_action.setEnabled(self.exporter.history_available(w))
         self.export_action.setToolTip(
             'Switch to All tests to export the main tree results' if w.profile_tree_button.isChecked() else
             'An Excel export is already in progress' if self.exporter.worker is not None else
-            'Summary and editable Groups, with reader statuses, Jira tickets and comments')
+            'All collected tests and readers, with retained results, differences and provenance')
+        for action in (self.qualification_action, self.update_qualification_action):
+            action.setIcon(icons.icon('mdi.clipboard-check-outline', t.TEXT_MUTED))
+            action.setEnabled(self.export_action.isEnabled())
+        self.qualification_action.setToolTip(
+            'Switch to All tests to build a qualification report' if w.profile_tree_button.isChecked()
+            else QUALIFICATION_TIP)
 
     def collected(self, same_workspace, retained=None):
         w = self.window
