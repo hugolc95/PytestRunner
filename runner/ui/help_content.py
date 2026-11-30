@@ -556,36 +556,32 @@ The eraser <b>Clear tree results</b> resets the tree without touching
 History.</p>
 <h2>Exporting the tree to Excel</h2>
 <p>Open the tree toolbar's <i>More tree actions</i> menu or right-click in the
-main tree, then choose <b>Export all tree results to Excel…</b>. The workbook
-contains <i>Summary</i>, <i>Analysis</i>, <i>Groups</i> and <i>Reference</i> sheets,
-with the IN Groupe logo and colours. In <i>Groups</i>, use Excel's + / − outline
-controls to expand or collapse folders, files and parameterized tests.
-It includes every collected test and every reader column, including unchecked,
-filtered and collapsed tests. Current and retained verdicts are exported together.</p>
-<p><i>Analysis</i> has one row per test, with filters, reader statuses and differences.
-Use Ctrl+F to find a test. Edit the blue columns: follow-up, comment, Jira ticket,
-owner and action. Add personal columns or sheets as needed. Choose <i>Done</i>
-or <i>Expected</i> to close an analysis without changing the source verdicts.
-For separate tickets on different readers, copy a complete row and change
-<i>Reader scope</i>. Each test/reader pair must remain unique.</p>
-<p>Different reader statuses and partial coverage remain visible.
-<i>NOT RUN</i> means a requested test was not executed; <i>No result</i> means
-there is no recorded verdict. Tests with no results on any reader stay in
-<i>Analysis</i>. With one reader there is no reader comparison.</p>
-<p><i>Reference</i> identifies the source run, date and measured duration
-when available. Archived base YAML fingerprints help identify different run
-configurations; they do not describe per-test YAML overrides. Missing archives
-never erase retained verdicts. Export runs in the background and offers
-<i>Open Excel</i> when complete. Switch to <i>All tests</i> to export the main tree.</p>
-<p>To refresh an annotated workbook, save and close it, then choose
-<b>Update Excel analysis…</b> in the same tree menu. Comments, tickets, personal
-columns, cell notes and personal sheets stay attached to their test after sorting.
-Removed tests keep their notes. Changed results reopen the follow-up as
-<i>To review</i>; marking it <i>Done</i> clears the review flag. Summary, Groups
-and Reference are regenerated. Keep the hidden Test ID column and original
-Analysis headers. Workbooks from an older format or another project cannot be
-updated: export a new file. Unsupported Excel extensions are refused to avoid
-silently discarding workbook features.</p>
+main tree, then choose <b>Export all tree results to Excel…</b>. The IN Groupe
+workbook contains two sheets: <i>Summary</i> and <i>Groups</i>.</p>
+<p><i>Summary</i> gives test and case counts, reader differences and status
+counts per reader. <i>Groups</i> is the expandable tree. Use + / − to expand
+folders and tests, or Ctrl+F to find a test. Parameter cases stay grouped on
+one test row: for example <i>2 PASSED · 1 FAILED</i>. Every case contributes
+to its reader's result. Parent rows show coloured status counts even when
+collapsed. Colours distinguish PASSED, FAILED, ERROR, SKIPPED, NOT RUN and
+No result. <i>NOT RUN</i> means requested but not executed; <i>No result</i>
+means no recorded verdict.</p>
+<p>Edit the blue <i>Jira ticket</i> and <i>Comment</i> columns directly on a
+group, folder or test. A Jira URL keeps its link and displays its ticket key.
+Status cell notes contain source runs, dates, recorded durations and not-run
+reasons. You can add personal columns or sheets. Keep the original headers
+and hidden Element ID column. Use search and outline controls rather than
+sorting individual tree rows, to keep parents with their children.</p>
+<p>Save and close an annotated file, then choose <b>Update Excel analysis…</b>
+in the same tree menu. Notes, tickets and personal columns stay attached to
+their element when the collection order changes. Missing annotated elements
+stay in a separate section. Summary is refreshed. Older workbook formats
+require exporting to a new file; their annotations are never overwritten.</p>
+<p>The export includes all collected tests and readers, including unchecked,
+filtered and collapsed tests, with current and retained verdicts. It runs in
+the background and offers <i>Open Excel</i> when complete. Switch to
+<i>All tests</i> to export the main tree.</p>
+
 """,
     ),
     HelpTopic(

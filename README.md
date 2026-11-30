@@ -1,39 +1,37 @@
 # Pytest Runner GUI
 
-## Classeur d’analyse éditable — branche d’essai
+## Excel simplifié : Summary et Groups — branche d’essai
 
 Le menu **…** du tree et son clic droit proposent **Export all tree results
-to Excel…**. Le nouveau classeur IN Groupe sépare les informations :
+to Excel…**. Le classeur IN Groupe contient deux onglets :
 
-- **Summary** : bilan et accès rapide aux feuilles.
-- **Analysis** : une ligne par test, filtres, statuts par reader et écarts.
-  Les colonnes bleues permettent de saisir suivi, commentaire, ticket Jira,
-  responsable et action. Des colonnes et feuilles personnelles peuvent être ajoutées.
-- **Groups** : arborescence avec les commandes **+/−** d’Excel.
-- **Reference** : source des verdicts, runs, dates, durées, configuration et
-  motifs de non-exécution. **No result** reste distinct de **NOT RUN**.
+- **Summary** : bilan des tests, des cas collectés et des statuts par reader.
+- **Groups** : l’arborescence dépliable avec **+/−**, les résultats par reader,
+  les écarts, le **ticket Jira** et le **commentaire** sur chaque ligne.
 
-Pour retrouver un cas parmi de nombreux tests, utiliser **Ctrl+F** ou filtrer
-**Needs review**, **Group**, un statut ou **Follow-up**. Choisir **Done** ou
-**Expected** termine son analyse sans changer les vrais résultats. Pour deux
-tickets distincts sur deux readers, copier la ligne complète et choisir un
-autre **Reader scope** ; chaque paire test/reader doit rester unique.
+L’arbre s’arrête au test : ses cas paramétrés sont regroupés dans sa ligne,
+sans lignes supplémentaires pour les paramètres. Par exemple, un test avec
+trois cas peut afficher **2 PASSED · 1 FAILED** pour un reader. Les couleurs
+distinguent PASSED, FAILED, ERROR, SKIPPED, NOT RUN et No result, sur les tests
+comme sur les parents repliés. **No result** reste distinct de **NOT RUN**.
 
-Après de nouveaux runs, enregistrer et fermer le fichier puis choisir
-**Update Excel analysis…** dans le même menu. Les commentaires, tickets,
-colonnes personnelles, notes de cellule et feuilles personnelles sont conservés,
-même après un tri. Les tests retirés restent avec leur suivi. Un résultat modifié
-repasse **To review** ; une modification de date ou de durée seule ne rouvre pas
-l’analyse. **Summary**, **Groups** et **Reference** sont régénérés.
+Saisir un ticket ou un commentaire directement sur un groupe, sous-groupe ou
+test. Coller l’URL Jira permet de conserver son lien tout en affichant la clé
+du ticket. Les notes de cellule des statuts donnent les informations du run
+et les motifs de non-exécution sans ajouter d’autre onglet.
 
-Conserver la colonne technique **Test ID** (masquée) et les titres d’origine
-de la table **Analysis**. Les anciens classeurs v1.9.0 restent consultables :
-exporter vers un nouveau fichier pour obtenir ce format. Si un classeur utilise
-des extensions Excel non prises en charge, l’actualisation est refusée avant
-écriture. Les empreintes YAML concernent la base archivée, sans les surcharges
-par test. L’export se fait en arrière-plan.
+Pour actualiser, enregistrer et fermer le fichier puis choisir **Update Excel
+analysis…**. Tickets, commentaires, colonnes et feuilles personnelles restent
+associés au bon élément si les tests changent d’ordre. Les éléments annotés
+absents de la nouvelle collection sont conservés dans une section dédiée.
+Conserver la colonne technique **Element ID** masquée et les titres d’origine.
+Éviter de trier l’arbre par une colonne : utiliser **Ctrl+F** et les commandes
+**+/−** pour garder les parents et leurs enfants ensemble.
 
-Depuis les sources, actualiser les dépendances avec `pip install -r requirements.txt`.
+Les anciens classeurs gardent leur contenu : exporter dans un **nouveau
+fichier** pour obtenir ce format simplifié. L’export comprend toute la
+collection, indépendamment des cases cochées et de la recherche, et se fait
+en arrière-plan. Depuis les sources : `pip install -r requirements.txt`.
 
 ## Export Excel des résultats conservés dans le tree — v1.9.0
 

@@ -22,7 +22,7 @@ class TreeResultsController(QObject):
         from runner.ui.tree_results_export import TreeResultsExporter
         self.exporter = owner.exporter if owner is not self else TreeResultsExporter(host)
         self.export_action = QAction('Export all tree results to Excel…', window)
-        self.export_action.setToolTip('All collected tests and readers, with retained results, differences and provenance')
+        self.export_action.setToolTip('Summary and editable Groups, with reader statuses, Jira tickets and comments')
         self.export_action.triggered.connect(lambda: self.exporter.export(window))
         self.update_export_action = QAction('Update Excel analysis…', window)
         self.update_export_action.setToolTip('Refresh an existing workbook while keeping comments, tickets and personal columns')
@@ -73,7 +73,7 @@ class TreeResultsController(QObject):
         self.export_action.setToolTip(
             'Switch to All tests to export the main tree results' if w.profile_tree_button.isChecked() else
             'An Excel export is already in progress' if self.exporter.worker is not None else
-            'All collected tests and readers, with retained results, differences and provenance')
+            'Summary and editable Groups, with reader statuses, Jira tickets and comments')
 
     def collected(self, same_workspace, retained=None):
         w = self.window
