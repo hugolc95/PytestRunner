@@ -32,12 +32,12 @@ class QualificationReportWorker(QThread):
         self.destination = destination
         self.report = dict(report)
         self.result = (False, 'Qualification report did not complete.')
-        self.cover = None
+        self.covers = {}
 
     def run(self):
         from runner.domain.qualification_report import write_report
         try:
-            self.cover = write_report(self.destination, **self.report)
+            self.covers = write_report(self.destination, **self.report)
             self.result = (True, '')
         except ValueError as exc:
             # Messages ecrits pour l'utilisateur : pas de nom d'exception.
@@ -46,6 +46,6 @@ class QualificationReportWorker(QThread):
             self.result = (False, f'{type(exc).__name__}: {exc}')
 
     def summary(self):
-        c = self.cover
-        return (f'Coverage {c.percent} % · {c.tests} tests · {c.complete} complete · '
-                f'{c.partial} partial · {c.not_run} not run yet')
+        return '\n'.join(f'{reader or "No reader"}: coverage {c.percent} % · {c.tests} tests · '
+                         f'{c.complete} complete · {c.partial} partial · {c.not_run} not run yet'
+                         for reader, c in self.covers.items())

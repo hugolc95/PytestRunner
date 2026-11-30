@@ -2,22 +2,29 @@
 
 ## Rapport de qualification — branche d'essai
 
-Le rapport de qualification rassemble, pour un reader, les runs déjà faits
-groupe par groupe : rien n'est relancé. Dans **All tests**, ouvrir le menu
-**…** du tree ou faire un clic droit, puis choisir **Qualification report…**.
-Choisir le reader et un libellé de version (par exemple *FW 2.1*).
+Le rapport de qualification rassemble, pour un ou plusieurs readers, les runs
+déjà faits groupe par groupe : rien n'est relancé. Dans **All tests**, ouvrir
+le menu **…** du tree ou faire un clic droit, puis choisir **Qualification
+report…**. La fenêtre se lit de haut en bas :
 
-En haut de la fenêtre, la couverture est affichée en grand : pourcentage des
-cas ayant un verdict, tests complets, partiels et pas encore lancés, et
-fichiers restant à lancer. Chaque case cochée ou décochée affiche l'écart à
-côté du pourcentage (par exemple **+6 tests**).
+1. **Readers** : une carte par reader, avec sa couverture, une barre des tests
+   réussis, en échec et ignorés (le vide reste à lancer) et le nombre de runs
+   utilisés. **Include** ajoute le reader au rapport ; cliquer sur une carte
+   permet de choisir ses runs, chaque reader gardant sa propre sélection.
+2. **Coverage by group** : une ligne par groupe principal, une colonne par
+   reader inclus. Chaque case indique *done*, le nombre d'échecs, la part
+   lancée ou *not run* : on voit ce qu'il reste à lancer, et sur quel reader.
+3. **Runs used** : les runs archivés de ce projet sur le reader choisi, du plus
+   récent au plus ancien. **Adds to report** indique combien de tests chaque run
+   coché apporte encore : un vieux run entièrement relancé depuis n'apporte plus
+   rien. Chaque case cochée ou décochée affiche son effet (par exemple
+   **+6 tests**). Les runs décochés sont grisés ; ceux faits avec un autre
+   contenu YAML sont marqués **Other YAML** et restent décochés. Sélectionner le
+   premier run de la version puis **Start from selected run** pour écarter les
+   runs plus anciens.
 
-Dessous, les runs archivés de ce projet sur ce reader, du plus récent au plus
-ancien. La colonne **Gives to report** indique combien de tests chaque run
-coché apporte encore : un vieux run entièrement relancé depuis n'apporte plus
-rien. Les runs décochés sont grisés. Les runs faits avec un autre contenu YAML
-sont marqués **Other YAML** et restent décochés. Sélectionner le premier run de
-la version puis **Start from selected run** pour écarter les runs plus anciens.
+En bas, à côté du bouton qui écrit le classeur : le libellé de version (par
+exemple *FW 2.1*) et le niveau de détail.
 
 Règles de verdict :
 
@@ -30,7 +37,10 @@ Règles de verdict :
 Le classeur `.xlsx`, sans macros, contient **Summary** (couverture, verdicts
 par groupe principal, tests en échec avec lien vers leur ligne, runs inclus) et
 **Results**, qui suit l'arbre des tests : groupes, sous-groupes, fichiers,
-classes, tests et paramètres, chaque parent résumant son contenu. **Detail in
+classes, tests et paramètres, chaque parent résumant son contenu. Avec
+plusieurs readers, chacun a sa colonne de verdict et **Reader differences**
+signale les tests dont les readers divergent ; run, date et tentatives sont
+dans les notes des cellules. **Detail in
 Excel** choisit ce qui est ouvert à l'ouverture du classeur : **Groups**,
 **Sub-groups**, **Files**, **Tests** ou **Parameters** ; dans Excel, les
 boutons **+/−** et les numéros de plan à gauche changent ensuite le détail.

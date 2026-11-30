@@ -15,6 +15,7 @@ from hashlib import sha256
 from html import escape
 from importlib.resources import files
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import re
@@ -34,7 +35,10 @@ from runner.domain.models import Kind, Status, worst
 from runner.domain.tree import build_tree
 from runner.domain.xlsx_brand import BLUE, RED
 
-SCHEMA = 'Pytest Runner qualification 2'
+SCHEMA = 'Pytest Runner qualification 3'
+# Rapports d'un seul lecteur encore relus, pour ne pas perdre leurs annotations.
+READABLE = ('Pytest Runner qualification 2',)
+VERDICT_PREFIX = 'Verdict · '
 META = '_Qualification'
 HEADER, FIRST = 6, 7
 NOT_RUN_YET = 'Not run yet'
@@ -178,38 +182,53 @@ class Row:
     depth: int
     path: str             # chemin lisible, pour Summary
     cases: tuple          # nodeids collectes sous cette ligne
-    outcomes: dict        # nodeid -> Outcome, cas executes seulement
+    results: dict         # reader -> {nodeid: Outcome}, cas executes seulement
 
-    @property
-    def verdict(self):
+    def outcomes(self, reader):
+        return self.results.get(reader, {})
+
+    def verdict(self, reader):
         """Pire verdict execute ; None si aucun cas n'a encore tourne."""
-        values = [outcome.status for outcome in self.outcomes.values()]
+        values = [outcome.status for outcome in self.outcomes(reader).values()]
         return worst(values) if values else None
 
-    @property
-    def latest(self):
-        return max(self.outcomes.values(), key=lambda outcome: outcome.entry.timestamp, default=None)
+    def latest(self, reader):
+        return max(self.outcomes(reader).values(), key=lambda outcome: outcome.entry.timestamp, default=None)
 
     @property
     def is_test(self):
         return self.kind in (Kind.TEST, Kind.CASE)
 
-    @property
-    def flags(self):
+    def flags(self, reader):
         if not self.is_test:
             return []
+        outcomes = self.outcomes(reader)
         flags = []
-        if any(outcome.unstable for outcome in self.outcomes.values()):
+        if any(outcome.unstable for outcome in outcomes.values()):
             flags.append('Unstable')
-        earlier = {outcome.was.label for outcome in self.outcomes.values() if outcome.was}
+        earlier = {outcome.was.label for outcome in outcomes.values() if outcome.was}
         flags.extend(f'Was {label}' for label in sorted(earlier))
-        if self.outcomes and len(self.outcomes) < len(self.cases):
-            flags.append(f'Partial {len(self.outcomes)}/{len(self.cases)}')
+        if outcomes and len(outcomes) < len(self.cases):
+            flags.append(f'Partial {len(outcomes)}/{len(self.cases)}')
         return flags
 
+    def differs(self, readers):
+        """Les lecteurs ne rendent pas le meme verdict, cas par cas."""
+        if len(readers) < 2:
+            return False
+        for nodeid in self.cases:
+            values = {(self.outcomes(reader).get(nodeid).status if nodeid in self.outcomes(reader) else None)
+                      for reader in readers}
+            if len(values) > 1:
+                return True
+        return False
 
-def tree_rows(nodeids, outcomes):
-    """Arbre de collecte, dans l'ordre de pytest ; cles stables d'une version a l'autre."""
+
+def tree_rows(nodeids, results):
+    """Arbre de collecte dans l'ordre de pytest ; cles stables d'une version a l'autre.
+
+    `results` associe chaque lecteur a ses verdicts retenus (voir merge).
+    """
     rows = []
 
     def leaves(node):
@@ -227,19 +246,15 @@ def tree_rows(nodeids, outcomes):
             key = 'case:' + node.nodeid
         else:
             key = 'group:' + ' / '.join(names)
-        rows.append(Row(key, node.name, node.kind, len(names) - 1, ' / '.join(names), cases,
-                        {nodeid: outcomes[nodeid] for nodeid in cases if nodeid in outcomes}))
+        own = {reader: {nodeid: outcomes[nodeid] for nodeid in cases if nodeid in outcomes}
+               for reader, outcomes in results.items()}
+        rows.append(Row(key, node.name, node.kind, len(names) - 1, ' / '.join(names), cases, own))
         for child in node.children:
             visit(child, names)
 
     for root in build_tree(list(dict.fromkeys(nodeids))):
         visit(root, ())
     return rows
-
-
-def lines(nodeids, outcomes):
-    """Une ligne par test (fonction), cas parametres regroupes."""
-    return [row for row in tree_rows(nodeids, outcomes) if row.kind is Kind.TEST]
 
 
 def visible(row, level):
@@ -255,8 +270,9 @@ def visible(row, level):
     return True
 
 
-def category(row):
-    return row.verdict.label if row.verdict else NOT_RUN_YET
+def category(row, reader):
+    verdict = row.verdict(reader)
+    return verdict.label if verdict else NOT_RUN_YET
 
 
 @dataclass(frozen=True)
@@ -271,22 +287,83 @@ class Coverage:
 
     @property
     def percent(self):
+        # Arrondi vers le bas : jamais 100 % tant qu'un cas manque.
         return int(100 * self.cases_run / self.cases) if self.cases else 0
 
 
 def coverage(nodeids, runs):
-    return _cover(tree_rows(nodeids, merge(runs)))
+    """Couverture d'un lecteur pour les runs donnes."""
+    return _cover(tree_rows(nodeids, {None: merge(runs)}), None)
 
 
-def _cover(rows):
+def group_members(rows):
+    """Tests de chaque groupe principal, dans l'ordre de l'arbre.
+
+    Un dossier racine unique (souvent tests/) donnerait un tableau d'une seule
+    ligne : on descend jusqu'au premier niveau qui contient plusieurs groupes.
+    """
+    depth = 0
+    while True:
+        level = [row for row in rows if row.depth == depth and not row.is_test]
+        deeper = any(row.depth == depth + 1 and not row.is_test for row in rows)
+        if len(level) == 1 and deeper:
+            depth += 1
+            continue
+        break
+    groups, current = {}, None
+    for row in rows:
+        if row.depth <= depth and not row.is_test:
+            current = row.path if row.depth == depth else None
+            if current is not None:
+                groups.setdefault(current, [])
+        elif row.kind is Kind.TEST and current is not None:
+            groups[current].append(row)
+    return groups
+
+
+@dataclass(frozen=True)
+class GroupState:
+    name: str
+    tests: int
+    run: int
+    failed: int
+
+    @property
+    def label(self):
+        if not self.run:
+            return 'not run'
+        if self.failed:
+            return f'{self.failed} failed' + ('' if self.run == self.tests else f' · {self.run}/{self.tests} run')
+        return 'done' if self.run == self.tests else f'{self.run}/{self.tests} run'
+
+
+@dataclass(frozen=True)
+class ReaderStats:
+    """Ce que la fenetre montre d'un lecteur : couverture, verdicts et groupes."""
+    cover: Coverage
+    counts: Counter
+    groups: tuple
+
+
+def reader_stats(nodeids, runs):
+    rows = tree_rows(nodeids, {None: merge(runs)})
     tests = [row for row in rows if row.kind is Kind.TEST]
+    groups = tuple(GroupState(name, len(members), sum(bool(row.outcomes(None)) for row in members),
+                              sum(row.verdict(None) in (Status.FAILED, Status.ERROR) for row in members))
+                   for name, members in group_members(rows).items())
+    return ReaderStats(_cover(rows, None), Counter(category(row, None) for row in tests), groups)
+
+
+def _cover(rows, reader):
+    tests = [row for row in rows if row.kind is Kind.TEST]
+    run = lambda row: len(row.outcomes(reader))
     return Coverage(len(tests),
-                    sum(len(row.outcomes) == len(row.cases) for row in tests),
-                    sum(0 < len(row.outcomes) < len(row.cases) for row in tests),
-                    sum(not row.outcomes for row in tests),
+                    sum(run(row) == len(row.cases) for row in tests),
+                    sum(0 < run(row) < len(row.cases) for row in tests),
+                    sum(not run(row) for row in tests),
                     sum(len(row.cases) for row in tests),
-                    sum(len(row.outcomes) for row in tests),
-                    tuple(row.path for row in rows if row.kind is Kind.MODULE and not row.outcomes))
+                    sum(run(row) for row in tests),
+                    tuple(row.path for row in rows if row.kind is Kind.MODULE and not row.outcomes(reader)))
 
 
 # ---------------------------------------------------------------------------
@@ -297,10 +374,10 @@ def _cover(rows):
 class ReportInfo:
     workspace: str
     yaml: str
-    reader: str
+    readers: tuple
     version: str
-    included: tuple
-    known: tuple
+    included: dict        # reader -> ids des runs inclus
+    known: dict           # reader -> ids des runs deja proposes (inclus ou ecartes)
     level: str = DEFAULT_LEVEL
 
 
@@ -312,7 +389,7 @@ def _open(path):
         raise ValueError('This workbook uses Excel features that cannot be kept: '
                          + '; '.join(str(w.message) for w in caught)
                          + '. Save a simpler copy, then update it.')
-    if META not in book or book[META]['A1'].value != SCHEMA:
+    if META not in book or book[META]['A1'].value not in (SCHEMA, *READABLE):
         book.close()
         raise ValueError('Choose a qualification report created by this version of Pytest Runner.')
     return book
@@ -320,16 +397,26 @@ def _open(path):
 
 def _info(book):
     meta = book[META]
-    included, known = [], []
-    for run_id, state in meta.iter_rows(min_row=2, max_col=2, values_only=True):
-        if not run_id:
-            continue
-        known.append(str(run_id))
-        if state == 'included':
-            included.append(str(run_id))
     value = lambda ref: str(meta[ref].value or '')
     level = value('F1') if value('F1') in LEVELS else DEFAULT_LEVEL
-    return ReportInfo(value('B1'), value('C1'), value('D1'), value('E1'), tuple(included), tuple(known), level)
+    included, known = {}, {}
+    if value('A1') == SCHEMA:
+        readers = tuple(json.loads(value('D1') or '[]'))
+        for run_id, reader, state in meta.iter_rows(min_row=2, max_col=3, values_only=True):
+            if run_id:
+                known.setdefault(str(reader or ''), []).append(str(run_id))
+                if state == 'included':
+                    included.setdefault(str(reader or ''), []).append(str(run_id))
+    else:
+        # Format a un seul lecteur : D1 est son nom, les lignes (run, etat).
+        readers = (value('D1'),)
+        for run_id, state in meta.iter_rows(min_row=2, max_col=2, values_only=True):
+            if run_id:
+                known.setdefault(readers[0], []).append(str(run_id))
+                if state == 'included':
+                    included.setdefault(readers[0], []).append(str(run_id))
+    freeze = lambda mapping: {reader: tuple(ids) for reader, ids in mapping.items()}
+    return ReportInfo(value('B1'), value('C1'), readers, value('E1'), freeze(included), freeze(known), level)
 
 
 def read_report(path):
@@ -440,50 +527,86 @@ def _ticket(cell):
             cell.hyperlink = None
 
 
-def _verdict_text(row):
-    if not row.outcomes:
+def _verdict_text(row, reader):
+    outcomes = row.outcomes(reader)
+    if not outcomes:
         return NOT_RUN_YET
     if len(row.cases) == 1:
-        return row.verdict.label
-    counts = Counter(outcome.status for outcome in row.outcomes.values())
+        return row.verdict(reader).label
+    counts = Counter(outcome.status for outcome in outcomes.values())
     parts = [f'{counts[status]} {status.label}' for status in
              (Status.ERROR, Status.FAILED, Status.SKIPPED, Status.PASSED) if counts[status]]
-    missing = len(row.cases) - len(row.outcomes)
+    missing = len(row.cases) - len(outcomes)
     if missing:
         parts.append(f'{missing} not run yet')
     return ' · '.join(parts)
 
 
-def _note(row):
-    """Historique d'un seul cas, seulement quand il apporte quelque chose.
+def _note(row, reader, detailed):
+    """Detail d'une cellule de verdict, seulement quand il apporte quelque chose.
 
-    Les lignes parents n'en ont pas : leurs enfants donnent deja le detail.
+    Avec un seul lecteur, Run, Date et Tries ont leurs colonnes : la note ne
+    garde que l'historique d'un cas. Avec plusieurs lecteurs, ces colonnes
+    n'existent pas et la note les porte.
     """
-    if len(row.cases) != 1 or not row.outcomes:
+    outcomes = row.outcomes(reader)
+    lines = []
+    if detailed and outcomes:
+        latest = row.latest(reader)
+        lines.append(f'Run: {run_label(latest.entry)} · {run_date(latest.entry)}')
+        lines.append(f'Cases: {len(outcomes)}/{len(row.cases)}')
+        if row.flags(reader):
+            lines.append('Flag: ' + ' · '.join(row.flags(reader)))
+    if len(row.cases) == 1 and outcomes:
+        outcome = next(iter(outcomes.values()))
+        if outcome.tries > 1 or outcome.unstable:
+            lines.append(' → '.join(f'{run_date(entry)} {status.label} ({run_label(entry)})'
+                                    for entry, status in outcome.history))
+        if outcome.unstable:
+            counts = Counter(status.label for status in outcome.executions)
+            lines.append('Executions in the latest run: '
+                         + ', '.join(f'{n} {label}' for label, n in sorted(counts.items())))
+    if not detailed and not any('→' in line or 'Executions' in line for line in lines):
         return ''
-    outcome = next(iter(row.outcomes.values()))
-    if outcome.tries < 2 and not outcome.unstable:
-        return ''
-    text = ' → '.join(f'{run_date(entry)} {status.label} ({run_label(entry)})' for entry, status in outcome.history)
-    if outcome.unstable:
-        counts = Counter(status.label for status in outcome.executions)
-        text += '\nExecutions in the latest run: ' + ', '.join(f'{n} {label}' for label, n in sorted(counts.items()))
-    return text[:32000]
+    return '\n'.join(lines)[:32000]
+
+
+def _custom(name):
+    return name not in COLUMNS and not name.startswith(VERDICT_PREFIX) and name != 'Reader differences'
+
+
+def _headers(readers, custom):
+    if len(readers) == 1:
+        return list(COLUMNS[:-1]) + custom + ['Row ID']
+    return (['Name'] + [VERDICT_PREFIX + (reader or 'No reader') for reader in readers]
+            + ['Reader differences', 'Flag', 'Jira ticket', 'Comment'] + custom + ['Row ID'])
 
 
 def _results(ws, info, rows, saved, old_headers):
-    custom = [name for name in old_headers if name not in COLUMNS]
-    headers = list(COLUMNS[:-1]) + custom + ['Row ID']
-    widths = {'Name': 60, 'Verdict': 28, 'Cases': 9, 'Tries': 8, 'Date': 17,
-              'Run': 24, 'Flag': 18, 'Jira ticket': 16, 'Comment': 48}
+    readers = info.readers
+    single = len(readers) == 1
+    custom = [name for name in old_headers if _custom(name)]
+    headers = _headers(readers, custom)
+    widths = {'Name': 60, 'Verdict': 28, 'Cases': 9, 'Tries': 8, 'Date': 17, 'Run': 24, 'Flag': 18,
+              'Jira ticket': 16, 'Comment': 48, 'Reader differences': 14}
+    widths.update({VERDICT_PREFIX + (reader or 'No reader'): 26 for reader in readers})
     _base(ws, f'Qualification {info.version} · Results',
           f'Detail shown: {info.level} · Use + / − or the outline numbers on the left to change the detail · '
           'Add Jira tickets and comments on any row', headers, widths)
     cols = {name: i for i, name in enumerate(headers, 1)}
+    verdict_cols = [cols['Verdict']] if single else [cols[VERDICT_PREFIX + (r or 'No reader')] for r in readers]
     ws.column_dimensions[letter(cols['Row ID'])].hidden = True
     ws.freeze_panes = 'B7'
     ws.sheet_properties.outlinePr.summaryBelow = False
     seen, previous, opened, anchors = set(), None, [], {}
+    # Une seule passe : chaque test different compte pour tous ses parents.
+    differing = Counter()
+    if not single:
+        for row in rows:
+            if row.kind is Kind.TEST and row.differs(readers):
+                parts = row.path.split(' / ')
+                for i in range(1, len(parts)):
+                    differing['group:' + ' / '.join(parts[:i])] += 1
     for row in rows:
         seen.add(row.key)
         r = _row(ws, [None] * len(headers))
@@ -494,14 +617,23 @@ def _results(ws, info, rows, saved, old_headers):
         if visible(row, info.level):
             opened.append((row.depth, r))
         anchors[row.key] = opened[-1][1] if opened else r
-        latest = row.latest
-        values = {'Name': row.name, 'Verdict': _verdict_text(row),
-                  'Cases': f'{len(row.outcomes)}/{len(row.cases)}',
-                  'Date': run_date(latest.entry) if latest else '', 'Flag': ' · '.join(row.flags),
-                  'Row ID': row.key}
-        if row.is_test:
-            values['Tries'] = max((outcome.tries for outcome in row.outcomes.values()), default=0)
-            values['Run'] = run_label(latest.entry) if latest else ''
+        values = {'Name': row.name, 'Row ID': row.key}
+        if single:
+            reader = readers[0]
+            latest = row.latest(reader)
+            values.update({'Cases': f'{len(row.outcomes(reader))}/{len(row.cases)}',
+                           'Date': run_date(latest.entry) if latest else '',
+                           'Flag': ' · '.join(row.flags(reader))})
+            if row.is_test:
+                values['Tries'] = max((outcome.tries for outcome in row.outcomes(reader).values()), default=0)
+                values['Run'] = run_label(latest.entry) if latest else ''
+        else:
+            flags = [f'{reader or "No reader"}: {flag}' for reader in readers for flag in row.flags(reader)]
+            values['Flag'] = ' · '.join(flags)
+            if row.kind is Kind.TEST or row.kind is Kind.CASE:
+                values['Reader differences'] = 'Yes' if row.differs(readers) else ''
+            else:
+                values['Reader differences'] = differing[row.key] or ''
         for name, value in values.items():
             cell = ws.cell(r, cols[name])
             _text(cell, value) if isinstance(value, str) else setattr(cell, 'value', value)
@@ -518,17 +650,21 @@ def _results(ws, info, rows, saved, old_headers):
         if not row.is_test:
             name.font = Font(name='Aptos', size=11, bold=True, color=BLUE)
             for c in range(1, cols['Jira ticket']):
-                if c != cols['Verdict']:
+                if c not in verdict_cols:
                     ws.cell(r, c).fill = PatternFill('solid', fgColor=GROUP_FILL)
         elif row.kind is Kind.CASE:
             name.font = Font(name='Aptos', size=10, color='475569')
-        verdict = ws.cell(r, cols['Verdict'])
-        _paint(verdict, category(row))
-        note = _note(row)
-        if note:
-            verdict.comment = Comment(note, 'Pytest Runner')
-        if row.flags:
+        for reader, c in zip(readers, verdict_cols):
+            verdict = ws.cell(r, c)
+            _text(verdict, _verdict_text(row, reader))
+            _paint(verdict, category(row, reader))
+            note = _note(row, reader, detailed=not single)
+            if note:
+                verdict.comment = Comment(note, 'Pytest Runner')
+        if values.get('Flag'):
             ws.cell(r, cols['Flag']).font = Font(name='Aptos', size=11, bold=True, color='9A3412')
+        if values.get('Reader differences'):
+            ws.cell(r, cols['Reader differences']).font = Font(name='Aptos', size=11, bold=True, color='9A3412')
         _annotations(ws, r, cols, saved.get(row.key), custom)
     retained = [(key, old) for key, old in saved.items()
                 if key not in seen and key != 'section:unavailable' and _annotated(old, custom)]
@@ -543,8 +679,9 @@ def _results(ws, info, rows, saved, old_headers):
         _text(ws.cell(r, cols['Name']), old['Name'].value if 'Name' in old and old['Name'].value else key)
         ws.cell(r, cols['Name']).alignment = Alignment(horizontal='left', vertical='center', indent=2)
         ws.row_dimensions[r].outlineLevel = 1
-        _text(ws.cell(r, cols['Verdict']), 'Not collected')
-        _paint(ws.cell(r, cols['Verdict']), 'Not collected')
+        for c in verdict_cols:
+            _text(ws.cell(r, c), 'Not collected')
+            _paint(ws.cell(r, c), 'Not collected')
         _text(ws.cell(r, cols['Row ID']), key)
         _annotations(ws, r, cols, old, custom)
     ws.sheet_format.outlineLevelRow = min(max((row.depth for row in rows), default=0), 7)
@@ -574,92 +711,109 @@ def _header(ws, r, count):
     for c in range(1, count + 1):
         ws.cell(r, c).font = Font(name='Aptos', bold=True, color='FFFFFF')
         ws.cell(r, c).fill = PatternFill('solid', fgColor=BLUE)
+        ws.cell(r, c).alignment = WRAP
 
 
 def _summary(ws, info, rows, runs, nodeids, results, cols, positions, anchors, retained):
-    cover = _cover(rows)
-    dates = sorted(entry.timestamp for entry in runs)
+    readers = info.readers
+    covers = {reader: _cover(rows, reader) for reader in readers}
+    entries = [entry for reader in readers for entry in runs[reader]]
+    dates = sorted(entry.timestamp for entry in entries)
     period = (f'runs from {datetime.fromtimestamp(dates[0]):%Y-%m-%d} to {datetime.fromtimestamp(dates[-1]):%Y-%m-%d}'
               if dates else 'no run selected')
-    _base(ws, f'Qualification {info.version} · {info.reader or "No reader"}',
+    names = ', '.join(reader or 'No reader' for reader in readers)
+    _base(ws, f'Qualification {info.version} · {names}',
           f'{Path(info.workspace).name or info.workspace} · YAML {info.yaml or "none"} · '
-          f'{period} · {len(runs)} runs', ['Overview', 'Count', ''], {'Overview': 48, 'Count': 18, '': 60})
+          f'{period} · {len(entries)} runs', ['Overview', 'Count', ''], {'Overview': 48, 'Count': 18, '': 60})
     ws.freeze_panes = None
     _text(ws['A3'], f'Generated {datetime.now():%Y-%m-%d %H:%M} · Latest verdict per test · '
           'Worst verdict when a test repeats within a run')
     tests = [row for row in rows if row.kind is Kind.TEST]
-    by_category = Counter(category(row) for row in tests)
     end = max(results._current_row, FIRST)
     span = lambda name: f"'Results'!${letter(cols[name])}${FIRST}:${letter(cols[name])}${end}"
     caches = {}
-    metrics = [('Coverage', f'{cover.percent} %', f'{cover.cases_run} of {cover.cases} collected cases have a verdict.'),
-               ('Tests', cover.tests, 'Parameterized cases are grouped under their test.'),
-               ('Complete tests', cover.complete, ''), ('Partial tests', cover.partial, 'Some cases are not run yet.'),
-               ('PASSED', by_category['PASSED'], 'Worst verdict of each test.'),
-               ('FAILED', by_category['FAILED'], ''), ('ERROR', by_category['ERROR'], ''),
-               ('SKIPPED', by_category['SKIPPED'], ''), (NOT_RUN_YET, by_category[NOT_RUN_YET], ''),
-               ('Rows with a Jira ticket', None, ''), ('Rows with a comment', None, '')]
+    metrics = [('Tests', len(tests), 'Parameterized cases are grouped under their test.')]
+    if len(readers) > 1:
+        metrics.append(('Tests with reader differences', sum(row.differs(readers) for row in tests),
+                        'Same test, different verdict between readers.'))
+    metrics += [('Rows with a Jira ticket', None, ''), ('Rows with a comment', None, '')]
     if retained:
         metrics.append(('Annotated rows not collected', retained, 'Kept at the end of Results.'))
     for name, value, hint in metrics:
         r = _row(ws, [name, value, hint])
         ws.row_dimensions[r].height = 24
-        if name in COLORS:
-            _paint(ws.cell(r, 1), name)
-            ws.cell(r, 1).alignment = WRAP
         if name in ('Rows with a Jira ticket', 'Rows with a comment'):
             column = 'Jira ticket' if 'Jira' in name else 'Comment'
             ws.cell(r, 2, f'=COUNTIF({span(column)},"?*")')
             caches[f'B{r}'] = sum(bool(results.cell(i, cols[column]).value) for i in range(FIRST, end + 1))
         ws.cell(r, 2).alignment = Alignment(horizontal='center', vertical='center')
     _row(ws, [])
-    _header(ws, _row(ws, ['Group', 'Tests', 'PASSED', 'FAILED / ERROR', 'SKIPPED', NOT_RUN_YET]), 6)
-    for col, width in (('D', 16), ('E', 12), ('F', 14)):
+    statuses = ('PASSED', 'FAILED', 'ERROR', 'SKIPPED', NOT_RUN_YET)
+    r = _row(ws, ['Reader', 'Coverage', 'Complete', 'Partial', *statuses])
+    _header(ws, r, 9)
+    for c, label in enumerate(statuses, 5):
+        _paint(ws.cell(r, c), label)
+    for col, width in (('D', 14), ('E', 12), ('F', 12), ('G', 12), ('H', 12), ('I', 14)):
         ws.column_dimensions[col].width = width
-    groups, current = {}, None
-    for row in rows:
-        if row.depth == 0:
-            current = row.name
-            groups.setdefault(current, Counter())
-        if row.kind is Kind.TEST:
-            groups[current][category(row)] += 1
-    for group, counts in groups.items():
-        r = _row(ws, [group, sum(counts.values()), counts['PASSED'], counts['FAILED'] + counts['ERROR'],
-                      counts['SKIPPED'], counts[NOT_RUN_YET]])
-        if counts['FAILED'] + counts['ERROR']:
-            ws.cell(r, 4).font = Font(name='Aptos', bold=True, color=COLORS['FAILED'][1])
-    failing = [row for row in tests if row.verdict in (Status.FAILED, Status.ERROR)]
+    for reader in readers:
+        counts = Counter(category(row, reader) for row in tests)
+        cover = covers[reader]
+        r = _row(ws, [reader or 'No reader', f'{cover.percent} %', cover.complete, cover.partial,
+                      *(counts[label] for label in statuses)])
+        ws.cell(r, 2).font = Font(name='Aptos', size=12, bold=True, color=BLUE)
+        for c in range(2, 10):
+            ws.cell(r, c).alignment = Alignment(horizontal='center', vertical='center')
+    _row(ws, [])
+    per_reader = [(reader, label) for reader in readers for label in ('PASSED', 'FAILED / ERROR', NOT_RUN_YET)]
+    group_headers = ['Group', 'Tests'] + [label if len(readers) == 1 else f'{label} · {reader or "No reader"}'
+                                          for reader, label in per_reader]
+    _header(ws, _row(ws, group_headers), len(group_headers))
+    for group, members in group_members(rows).items():
+        values = [group, len(members)]
+        for reader, label in per_reader:
+            found = Counter(category(row, reader) for row in members)
+            values.append(found['FAILED'] + found['ERROR'] if label == 'FAILED / ERROR' else found[label])
+        r = _row(ws, values)
+        for c, (reader, label) in enumerate(per_reader, 3):
+            if label == 'FAILED / ERROR' and values[c - 1]:
+                ws.cell(r, c).font = Font(name='Aptos', bold=True, color=COLORS['FAILED'][1])
+    failing = [row for row in tests if any(row.verdict(reader) in (Status.FAILED, Status.ERROR) for reader in readers)]
     if failing:
         _row(ws, [])
-        _header(ws, _row(ws, ['Failed tests', 'Verdict', 'Jira ticket', 'Comment']), 4)
+        headers = (['Failed tests'] + ([] if len(readers) == 1 else [reader or 'No reader' for reader in readers])
+                   + (['Verdict'] if len(readers) == 1 else []) + ['Jira ticket', 'Comment'])
+        _header(ws, _row(ws, headers), len(headers))
         jira, comment = letter(cols['Jira ticket']), letter(cols['Comment'])
         for row in failing:
             target = positions[row.key]
-            r = _row(ws, [row.path, _verdict_text(row), None, None])
+            r = _row(ws, [row.path] + [_verdict_text(row, reader) for reader in readers] + [None, None])
             ws.cell(r, 1).hyperlink = f"#'Results'!A{anchors[row.key]}"
             ws.cell(r, 1).font = Font(name='Aptos', size=11, color=BLUE, underline='single')
-            _paint(ws.cell(r, 2), category(row))
+            for c, reader in enumerate(readers, 2):
+                _paint(ws.cell(r, c), category(row, reader))
             # Formules : un ticket saisi ensuite dans Results apparait ici aussi.
-            for c, column, source in ((3, jira, 'Jira ticket'), (4, comment, 'Comment')):
+            first = len(readers) + 2
+            for c, column, source in ((first, jira, 'Jira ticket'), (first + 1, comment, 'Comment')):
                 ref = f"'Results'!${column}${target}"
                 ws.cell(r, c, f'=IF({ref}="","",{ref})')
                 caches[f'{letter(c)}{r}'] = results.cell(target, cols[source]).value or ''
     _row(ws, [])
-    _header(ws, _row(ws, ['Run', 'Date', 'Results', '', '', 'Gives', 'YAML']), 7)
-    given = contributions(runs, nodeids)
-    for entry in sorted(runs, key=lambda entry: entry.timestamp, reverse=True):
-        own = run_fingerprint(entry)
-        r = _row(ws, [run_label(entry), run_date(entry), entry.summary, '', '', f'{given[entry.id]} tests',
-                      'Same' if own == info.yaml else f'Other ({own or "none"})'])
-        ws.merge_cells(start_row=r, start_column=3, end_row=r, end_column=5)
-        if own != info.yaml:
-            ws.cell(r, 7).font = Font(name='Aptos', bold=True, color='9A3412')
+    _header(ws, _row(ws, ['Run', 'Date', 'Reader', 'Results', '', 'Gives', 'YAML']), 7)
+    for reader in readers:
+        given = contributions(runs[reader], nodeids)
+        for entry in sorted(runs[reader], key=lambda entry: entry.timestamp, reverse=True):
+            own = run_fingerprint(entry)
+            r = _row(ws, [run_label(entry), run_date(entry), reader or 'No reader', entry.summary, '',
+                          f'{given[entry.id]} tests', 'Same' if own == info.yaml else f'Other ({own or "none"})'])
+            ws.merge_cells(start_row=r, start_column=4, end_row=r, end_column=5)
+            if own != info.yaml:
+                ws.cell(r, 7).font = Font(name='Aptos', bold=True, color='9A3412')
     _row(ws, [])
     for text in ('Save and close this file before using Update qualification report… in Pytest Runner.',
                  'Keep the Results headers and the hidden Row ID column; add your own columns on the right.'):
         r = _row(ws, [text])
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=7)
-    return caches, cover
+    return caches, covers
 
 
 def _cache_formulas(path, caches):
@@ -710,50 +864,61 @@ def _saved(book):
     return headers, saved
 
 
-def write_report(destination, *, workspace, yaml, reader, version, nodeids, runs, known=(), level=DEFAULT_LEVEL):
-    """Cree ou met a jour un rapport ; Jira, commentaires et colonnes perso suivent le Row ID."""
+def write_report(destination, *, workspace, yaml, readers, version, nodeids, runs, known=None,
+                 level=DEFAULT_LEVEL):
+    """Cree ou met a jour un rapport ; Jira, commentaires et colonnes perso suivent le Row ID.
+
+    `runs` et `known` associent chaque lecteur a ses runs ; un lecteur ajoute ou
+    retire change les colonnes de verdict sans toucher aux annotations.
+    """
     destination = Path(destination)
     if destination.suffix.lower() != '.xlsx':
         raise ValueError('Save the qualification report as an .xlsx file.')
     if level not in LEVELS:
         raise ValueError(f'Choose a detail level among: {", ".join(LEVELS)}.')
+    readers = tuple(dict.fromkeys(readers))
+    if not readers:
+        raise ValueError('Choose at least one reader.')
     nodeids = list(dict.fromkeys(nodeids))
     if not nodeids:
         raise ValueError('Collect tests before creating a qualification report.')
-    if any(entry.reader != reader or workspace_key(entry.workspace) != workspace_key(workspace) for entry in runs):
-        raise ValueError('Every run must come from this project and reader.')
+    runs = {reader: tuple(runs.get(reader, ())) for reader in readers}
+    if any(entry.reader != reader or workspace_key(entry.workspace) != workspace_key(workspace)
+           for reader in readers for entry in runs[reader]):
+        raise ValueError('Every run must come from this project and its reader.')
+    known = known or {}
     version = version.strip() or 'Untitled version'
     original = sha256(destination.read_bytes()).digest() if destination.exists() else None
     if original is not None:
         book = _open(destination)
-        previous = _info(book)
-        check_scope(previous, workspace)
-        if previous.reader != reader:
-            raise ValueError(f'This report is for reader {previous.reader or "No reader"}.')
+        check_scope(_info(book), workspace)
         old_headers, saved = _saved(book)
         for name in ('Summary', 'Results', META):
             book.remove(book[name])
     else:
         book = Workbook(); book.remove(book.active)
         old_headers, saved = [], {}
-    info = ReportInfo(workspace_key(workspace), yaml, reader, version, tuple(entry.id for entry in runs),
-                      tuple(dict.fromkeys([*known, *(e.id for e in runs)])), level)
-    rows = tree_rows(nodeids, merge(runs))
+    info = ReportInfo(workspace_key(workspace), yaml, readers, version,
+                      {reader: tuple(entry.id for entry in runs[reader]) for reader in readers},
+                      {reader: tuple(dict.fromkeys([*known.get(reader, ()), *(e.id for e in runs[reader])]))
+                       for reader in readers}, level)
+    rows = tree_rows(nodeids, {reader: merge(runs[reader]) for reader in readers})
     results = book.create_sheet('Results', 0)
     cols, retained, anchors = _results(results, info, rows, saved, old_headers)
-    if results.max_row > 1048576:
+    if results.max_row > 1048576 or results.max_column > 16384:
         raise ValueError('This collection exceeds the Excel worksheet size limit.')
     positions = {row.key: FIRST + i for i, row in enumerate(rows)}
     summary = book.create_sheet('Summary', 0)
-    caches, cover = _summary(summary, info, rows, runs, nodeids, results, cols, positions, anchors, retained)
+    caches, covers = _summary(summary, info, rows, runs, nodeids, results, cols, positions, anchors, retained)
     meta = book.create_sheet(META)
     meta.sheet_state = 'veryHidden'
-    for ref, value in (('A1', SCHEMA), ('B1', info.workspace), ('C1', yaml), ('D1', reader),
-                       ('E1', version), ('F1', level)):
+    for ref, value in (('A1', SCHEMA), ('B1', info.workspace), ('C1', yaml),
+                       ('D1', json.dumps(list(readers), ensure_ascii=False)), ('E1', version), ('F1', level)):
         _text(meta[ref], value)
-    included = set(info.included)
-    for run_id in info.known:
-        meta.append([run_id, 'included' if run_id in included else 'excluded'])
+    for reader in readers:
+        included = set(info.included[reader])
+        for run_id in info.known[reader]:
+            meta.append([run_id, reader, 'included' if run_id in included else 'excluded'])
     book.calculation.fullCalcOnLoad = True
     book.active = 0
     temporary = None
@@ -775,4 +940,4 @@ def write_report(destination, *, workspace, yaml, reader, version, nodeids, runs
         book.close()
         if temporary:
             temporary.unlink(missing_ok=True)
-    return cover
+    return covers

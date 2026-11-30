@@ -23,8 +23,14 @@ def run(tmp_path, run_id, offset, statuses, *, reader='Reader A', config=LAB, ex
                     replay_profile={'configuration_name': 'config.yaml', 'configuration_text': config}, **extra)
 
 
-def scope(tmp_path):
-    return dict(workspace=str(tmp_path / 'project'), yaml=q.fingerprint(LAB), reader='Reader A')
+def write(destination, runs, *, tmp_path, known=None, workspace=None, readers=('Reader A',), **extra):
+    """Un lecteur par defaut ; `runs` est une liste (Reader A) ou un dict par lecteur."""
+    if not isinstance(runs, dict):
+        runs = {'Reader A': runs}
+    known = {'Reader A': known} if isinstance(known, list) else known
+    covers = q.write_report(destination, workspace=workspace or str(tmp_path / 'project'), yaml=q.fingerprint(LAB),
+                            readers=readers, runs=runs, known=known, **extra)
+    return covers[readers[0]]
 
 
 def test_runs_of_the_project_and_reader_are_listed_with_their_yaml(tmp_path):
@@ -56,8 +62,8 @@ def test_latest_run_wins_worst_inside_a_run_and_not_run_never_erases(tmp_path):
 def test_recent_skip_is_kept_but_flags_the_earlier_verdict(tmp_path):
     first = run(tmp_path, 'first', 10, {NODES[0]: 'PASSED'})
     later = run(tmp_path, 'later', 20, {NODES[0]: 'SKIPPED'})
-    line, = q.lines([NODES[0]], q.merge([first, later]))
-    assert line.verdict is Status.SKIPPED and line.flags == ['Was PASSED']
+    _, _, line = q.tree_rows([NODES[0]], {'R': q.merge([first, later])})
+    assert line.verdict('R') is Status.SKIPPED and line.flags('R') == ['Was PASSED']
 
 
 def test_contributions_and_coverage_follow_the_selected_runs(tmp_path):
@@ -84,7 +90,7 @@ def results(destination):
 def test_results_is_a_tree_with_one_row_per_group_file_test_and_case(tmp_path):
     destination = tmp_path / 'qualification.xlsx'
     first = run(tmp_path, 'ATR', 10, {NODES[0]: 'PASSED', NODES[1]: 'FAILED', NODES[2]: 'PASSED'})
-    cover = q.write_report(destination, version='FW 2.1', nodeids=NODES, runs=[first], **scope(tmp_path))
+    cover = write(destination, [first], version='FW 2.1', nodeids=NODES, tmp_path=tmp_path)
     assert (cover.not_run, cover.partial, cover.missing) == (1, 1, ('tests / test_cl.py',))
     assert load_workbook(destination).sheetnames == ['Summary', 'Results', q.META]
     ws, headers, rows = results(destination)
@@ -110,7 +116,7 @@ def test_results_is_a_tree_with_one_row_per_group_file_test_and_case(tmp_path):
 def test_detail_level_decides_which_rows_are_open(tmp_path, level, shown):
     destination = tmp_path / 'qualification.xlsx'
     entry = run(tmp_path, 'ATR', 10, {NODES[0]: 'PASSED', NODES[1]: 'FAILED'})
-    q.write_report(destination, version='1', nodeids=NODES, runs=[entry], level=level, **scope(tmp_path))
+    write(destination, [entry], version='1', nodeids=NODES, level=level, tmp_path=tmp_path)
     _, _, rows = results(destination)
     assert [key for key, row in rows.items() if not row['hidden']] == shown
     assert q.read_report(destination).level == level
@@ -124,7 +130,7 @@ def test_detail_level_decides_which_rows_are_open(tmp_path, level, shown):
 def test_annotations_follow_any_row_on_update(tmp_path):
     destination = tmp_path / 'qualification.xlsx'
     first = run(tmp_path, 'ATR', 10, {NODES[0]: 'PASSED', NODES[1]: 'FAILED'})
-    q.write_report(destination, version='FW 2.1', nodeids=NODES, runs=[first], **scope(tmp_path))
+    write(destination, [first], version='FW 2.1', nodeids=NODES, tmp_path=tmp_path)
     book = load_workbook(destination)
     ws = book['Results']
     headers = [cell.value for cell in ws[q.HEADER]]
@@ -138,8 +144,8 @@ def test_annotations_follow_any_row_on_update(tmp_path):
     book.save(destination)
 
     second = run(tmp_path, 'APDU', 20, {NODES[1]: 'PASSED', NODES[2]: 'PASSED', NODES[3]: 'FAILED'})
-    q.write_report(destination, version='FW 2.1', nodeids=list(reversed(NODES)),
-                   runs=[first, second], known=['ATR', 'APDU', 'skipped-run'], **scope(tmp_path))
+    write(destination, version='FW 2.1', nodeids=list(reversed(NODES)),
+                   runs=[first, second], known=['ATR', 'APDU', 'skipped-run'], tmp_path=tmp_path)
     ws, headers, rows = results(destination)
     assert headers[-2:] == ['Owner', 'Row ID']
     warm = rows['test:tests/test_atr.py::test_warm']
@@ -149,11 +155,13 @@ def test_annotations_follow_any_row_on_update(tmp_path):
     assert rows['group:tests / test_apdu.py']['Comment'] == 'Whole file blocked by bench'
     assert rows['test:tests/test_apdu.py::TestSelect::test_aid']['Verdict'] == '1 FAILED · 1 PASSED'
     info = q.read_report(destination)
-    assert info.included == ('ATR', 'APDU') and info.known == ('ATR', 'APDU', 'skipped-run')
-    assert (info.reader, info.version, info.yaml) == ('Reader A', 'FW 2.1', q.fingerprint(LAB))
+    assert info.included == {'Reader A': ('ATR', 'APDU')}
+    assert info.known == {'Reader A': ('ATR', 'APDU', 'skipped-run')}
+    assert (info.readers, info.version, info.yaml) == (('Reader A',), 'FW 2.1', q.fingerprint(LAB))
     summary = load_workbook(destination)['Summary']
-    values = {row[0]: row[1:] for row in summary.iter_rows(min_row=q.FIRST, max_col=4, values_only=True) if row[0]}
-    assert values['Coverage'][0] == '80 %' and values['FAILED'][0] == 1 and values[q.NOT_RUN_YET][0] == 1
+    values = {row[0]: row[1:] for row in summary.iter_rows(min_row=q.FIRST, max_col=9, values_only=True) if row[0]}
+    # Reader, Coverage, Complete, Partial, PASSED, FAILED, ERROR, SKIPPED, Not run yet
+    assert values['Reader A'] == ('80 %', 3, 0, 2, 1, 0, 0, 1)
     # Liste des echecs : lien vers la ligne, ticket et commentaire repris de Results.
     failed = values['tests / test_apdu.py / TestSelect / test_aid']
     assert failed[1].startswith('=IF(')
@@ -164,14 +172,14 @@ def test_annotations_follow_any_row_on_update(tmp_path):
 def test_annotated_rows_that_disappear_stay_at_the_end(tmp_path):
     destination = tmp_path / 'qualification.xlsx'
     entry = run(tmp_path, 'ATR', 10, {NODES[0]: 'FAILED'})
-    q.write_report(destination, version='1', nodeids=NODES[:2], runs=[entry], **scope(tmp_path))
+    write(destination, [entry], version='1', nodeids=NODES[:2], tmp_path=tmp_path)
     book = load_workbook(destination)
     ws = book['Results']
     row = next(r for r in range(q.FIRST, ws.max_row + 1)
                if ws.cell(r, len(q.COLUMNS)).value == 'test:tests/test_atr.py::test_cold')
     ws.cell(row, q.COLUMNS.index('Comment') + 1).value = 'Investigate'
     book.save(destination)
-    q.write_report(destination, version='1', nodeids=NODES[1:2], runs=[entry], **scope(tmp_path))
+    write(destination, [entry], version='1', nodeids=NODES[1:2], tmp_path=tmp_path)
     rows = list(load_workbook(destination)['Results'].iter_rows(min_row=q.FIRST, values_only=True))
     assert rows[-2][0] == 'Not in current collection'
     assert rows[-1][:2] == ('test_cold', 'Not collected') and rows[-1][q.COLUMNS.index('Comment')] == 'Investigate'
@@ -180,26 +188,22 @@ def test_annotated_rows_that_disappear_stay_at_the_end(tmp_path):
 def test_update_refuses_another_project_reader_or_damaged_ids(tmp_path):
     destination = tmp_path / 'qualification.xlsx'
     entry = run(tmp_path, 'ATR', 10, {NODES[0]: 'PASSED'})
-    q.write_report(destination, version='1', nodeids=NODES, runs=[entry], **scope(tmp_path))
+    write(destination, [entry], version='1', nodeids=NODES, tmp_path=tmp_path)
     with pytest.raises(ValueError, match='another project'):
-        q.write_report(destination, version='1', nodeids=NODES, runs=[],
-                       **dict(scope(tmp_path), workspace=str(tmp_path / 'other')))
-    with pytest.raises(ValueError, match='reader Reader A'):
-        q.write_report(destination, version='1', nodeids=NODES, runs=[],
-                       **dict(scope(tmp_path), reader='Reader B'))
+        write(destination, [], version='1', nodeids=NODES, tmp_path=tmp_path, workspace=str(tmp_path / 'other'))
     book = load_workbook(destination)
     book['Results'].cell(q.FIRST + 1, len(q.COLUMNS)).value = None
     book.save(destination)
     before = destination.read_bytes()
     with pytest.raises(ValueError, match='no Row ID'):
-        q.write_report(destination, version='1', nodeids=NODES, runs=[entry], **scope(tmp_path))
+        write(destination, [entry], version='1', nodeids=NODES, tmp_path=tmp_path)
     assert destination.read_bytes() == before
 
 
 def test_open_workbook_gives_a_readable_message(tmp_path, monkeypatch):
     destination = tmp_path / 'qualification.xlsx'
     entry = run(tmp_path, 'ATR', 10, {NODES[0]: 'PASSED'})
-    q.write_report(destination, version='1', nodeids=NODES, runs=[entry], **scope(tmp_path))
+    write(destination, [entry], version='1', nodeids=NODES, tmp_path=tmp_path)
     real_replace = q.os.replace
     def locked(source, target):
         if q.Path(target) == destination:
@@ -207,4 +211,48 @@ def test_open_workbook_gives_a_readable_message(tmp_path, monkeypatch):
         real_replace(source, target)
     monkeypatch.setattr(q.os, 'replace', locked)
     with pytest.raises(ValueError, match='Close the report in Excel'):
-        q.write_report(destination, version='1', nodeids=NODES, runs=[entry], **scope(tmp_path))
+        write(destination, [entry], version='1', nodeids=NODES, tmp_path=tmp_path)
+
+
+def test_several_readers_get_one_verdict_column_each_and_their_differences(tmp_path):
+    destination = tmp_path / 'qualification.xlsx'
+    a = run(tmp_path, 'run-1', 10, {NODES[0]: 'PASSED', NODES[1]: 'PASSED', NODES[2]: 'PASSED'})
+    b = run(tmp_path, 'run-1', 10, {NODES[0]: 'PASSED', NODES[1]: 'FAILED'}, reader='Reader B')
+    covers = q.write_report(destination, workspace=str(tmp_path / 'project'), yaml=q.fingerprint(LAB),
+                            readers=('Reader A', 'Reader B'), runs={'Reader A': [a], 'Reader B': [b]},
+                            version='FW 2.1', nodeids=NODES)
+    assert (covers['Reader A'].percent, covers['Reader B'].percent) == (60, 40)
+    ws, headers, rows = results(destination)
+    assert headers == ['Name', 'Verdict · Reader A', 'Verdict · Reader B', 'Reader differences',
+                       'Flag', 'Jira ticket', 'Comment', 'Row ID']
+    warm = rows['test:tests/test_atr.py::test_warm']
+    assert (warm['Verdict · Reader A'], warm['Verdict · Reader B'], warm['Reader differences']) == (
+        'PASSED', 'FAILED', 'Yes')
+    # Un parametre joue sur A seulement compte aussi comme un ecart.
+    assert rows['group:tests']['Reader differences'] == 2
+    assert rows['test:tests/test_atr.py::test_cold']['Reader differences'] is None
+    note = ws.cell(q.FIRST + 3, 3).comment.text  # test_warm, Reader B : run et cas dans la note.
+    assert 'Run: run-1' in note and 'Cases: 1/1' in note
+    info = q.read_report(destination)
+    assert info.readers == ('Reader A', 'Reader B') and info.included == {'Reader A': ('run-1',), 'Reader B': ('run-1',)}
+    summary = {row[0]: row[1:] for row in load_workbook(destination)['Summary'].iter_rows(
+        min_row=q.FIRST, max_col=9, values_only=True) if row[0]}
+    assert summary['Tests with reader differences'][0] == 2
+    assert summary['Reader A'][0] == '60 %' and summary['Reader B'][0] == '40 %'
+
+
+def test_report_from_the_single_reader_format_is_still_updated(tmp_path):
+    destination = tmp_path / 'qualification.xlsx'
+    entry = run(tmp_path, 'ATR', 10, {NODES[0]: 'PASSED'})
+    write(destination, [entry], version='1', nodeids=NODES, tmp_path=tmp_path)
+    book = load_workbook(destination)
+    meta = book[q.META]
+    # Format precedent : schema 2, D1 = nom du lecteur, lignes (run, etat).
+    meta['A1'], meta['D1'] = 'Pytest Runner qualification 2', 'Reader A'
+    meta.delete_rows(2, meta.max_row)
+    meta.append(['ATR', 'included'])
+    book.save(destination)
+    info = q.read_report(destination)
+    assert info.readers == ('Reader A',) and info.included == {'Reader A': ('ATR',)}
+    write(destination, [entry], version='1', nodeids=NODES, tmp_path=tmp_path)
+    assert q.read_report(destination).included == {'Reader A': ('ATR',)}

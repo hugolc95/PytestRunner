@@ -121,6 +121,7 @@ class TreeResultsExporter(QObject):
         settings = getattr(self.host, 'settings', None)
         last = str(settings.value(self.report_key(window), '') or '') if settings is not None else ''
         options = dict(entries=entries, workspace=workspace, yaml=yaml, nodeids=window.model.nodeids())
+        available = q.readers_with_runs(entries, workspace)
         if update:
             destination, _ = QFileDialog.getOpenFileName(window, 'Update qualification report', last,
                                                          'Excel workbook (*.xlsx)')
@@ -133,31 +134,32 @@ class TreeResultsExporter(QObject):
                 QMessageBox.warning(window, 'Cannot update this report', str(exc))
                 return
             # Le rapport garde le YAML de sa qualification, meme si le YAML courant a change.
-            options.update(readers=(info.reader,), reader=info.reader, version=info.version, yaml=info.yaml,
-                           included=info.included, known=info.known, update=True, level=info.level,
+            # D'autres lecteurs de l'historique peuvent y etre ajoutes.
+            readers = tuple(dict.fromkeys([*info.readers, *available]))
+            options.update(readers=readers, checked=info.readers, current=info.readers[0], version=info.version,
+                           yaml=info.yaml, included=info.included, known=info.known, update=True, level=info.level,
                            yaml_label='YAML of this report' if info.yaml == yaml
                            else 'YAML of this report (not the current one)')
         else:
-            readers = q.readers_with_runs(entries, workspace)
-            if not readers:
+            if not available:
                 QMessageBox.information(window, 'No archived run',
                     'No archived run belongs to this project yet. Run tests, then create the report.')
                 return
-            current = [reader.name for reader in window.model.readers if reader.name in readers]
-            options.update(readers=readers, reader=current[0] if current else readers[0],
-                           yaml_label='Current YAML')
+            # Par defaut, les lecteurs du run courant qui ont deja des runs archives.
+            checked = [reader.name for reader in window.model.readers if reader.name in available] or [available[0]]
+            options.update(readers=available, checked=checked, current=checked[0], yaml_label='Current YAML')
         dialog = QualificationDialog(window, **options)
         try:
             if dialog.exec() != QDialog.Accepted:
                 return
-            runs, reader, version = dialog.selected_runs(), dialog.selected_reader(), dialog.version.text().strip()
-            level = dialog.selected_level()
-            known = tuple(entry.id for entry in dialog.runs)
+            runs, version, level = dialog.selection(), dialog.version.text().strip(), dialog.selected_level()
+            readers, known = tuple(runs), dialog.known()
         finally:
             dialog.deleteLater()
         if not update:
             folder = Path(last).parent if last else Path()
-            name = re.sub(r'[^A-Za-z0-9._-]+', '_', f'qualification_{version or "version"}_{reader or "reader"}')
+            label = readers[0] if len(readers) == 1 else f'{len(readers)}_readers'
+            name = re.sub(r'[^A-Za-z0-9._-]+', '_', f'qualification_{version or "version"}_{label or "reader"}')
             destination, _ = QFileDialog.getSaveFileName(window, 'Save qualification report',
                 str(folder / f'{name}.xlsx'), 'Excel workbook (*.xlsx)')
             if not destination:
@@ -168,8 +170,9 @@ class TreeResultsExporter(QObject):
             window.status_label.setText('Wait for collection or execution to finish, then try again.')
             return
         # Les runs deja connus du rapport restent connus, meme purges de l'historique.
-        known = tuple(dict.fromkeys([*options.get('known', ()), *known]))
-        report = dict(workspace=workspace, yaml=options['yaml'], reader=reader, version=version,
+        previous = options.get('known') or {}
+        known = {reader: tuple(dict.fromkeys([*previous.get(reader, ()), *ids])) for reader, ids in known.items()}
+        report = dict(workspace=workspace, yaml=options['yaml'], readers=readers, version=version,
                       nodeids=window.model.nodeids(), runs=runs, known=known, level=level)
         worker = QualificationReportWorker(Path(destination), report, self.host)
         self.report_location = (self.report_key(window), str(destination))
