@@ -7,13 +7,17 @@ groupe par groupe : rien n'est relancé. Dans **All tests**, ouvrir le menu
 **…** du tree ou faire un clic droit, puis choisir **Qualification report…**.
 Choisir le reader et un libellé de version (par exemple *FW 2.1*).
 
-La fenêtre liste les runs archivés de ce projet sur ce reader, du plus récent
-au plus ancien. La colonne **Gives to report** indique combien de tests chaque
-run coché apporte encore : un vieux run entièrement relancé depuis n'apporte
-plus rien. Les runs faits avec un autre contenu YAML sont marqués **Other
-YAML** et restent décochés. Sélectionner le premier run de la version puis
-**Start from selected run** pour écarter les runs plus anciens. La ligne de
-couverture compte les tests complets, partiels et pas encore lancés.
+En haut de la fenêtre, la couverture est affichée en grand : pourcentage des
+cas ayant un verdict, tests complets, partiels et pas encore lancés, et
+fichiers restant à lancer. Chaque case cochée ou décochée affiche l'écart à
+côté du pourcentage (par exemple **+6 tests**).
+
+Dessous, les runs archivés de ce projet sur ce reader, du plus récent au plus
+ancien. La colonne **Gives to report** indique combien de tests chaque run
+coché apporte encore : un vieux run entièrement relancé depuis n'apporte plus
+rien. Les runs décochés sont grisés. Les runs faits avec un autre contenu YAML
+sont marqués **Other YAML** et restent décochés. Sélectionner le premier run de
+la version puis **Start from selected run** pour écarter les runs plus anciens.
 
 Règles de verdict :
 
@@ -24,13 +28,17 @@ Règles de verdict :
 - les cas paramétrés sont regroupés sur la ligne de leur test.
 
 Le classeur `.xlsx`, sans macros, contient **Summary** (couverture, verdicts
-par groupe, runs inclus) et **Results** (une ligne par test, verdict, run
-d'origine, nombre de tentatives, détails en note). Saisir les tickets Jira et
-les commentaires dans **Results** ; les colonnes ajoutées à droite sont
-conservées. Pour compléter le rapport, lancer les groupes manquants, fermer le
+par groupe principal, tests en échec avec lien vers leur ligne, runs inclus) et
+**Results**, qui suit l'arbre des tests : groupes, sous-groupes, fichiers,
+classes, tests et paramètres, chaque parent résumant son contenu. **Detail in
+Excel** choisit ce qui est ouvert à l'ouverture du classeur : **Groups**,
+**Sub-groups**, **Files**, **Tests** ou **Parameters** ; dans Excel, les
+boutons **+/−** et les numéros de plan à gauche changent ensuite le détail.
+Saisir les tickets Jira et les commentaires sur n'importe quelle ligne, d'un
+groupe entier à un paramètre ; les colonnes ajoutées à droite sont conservées. Pour compléter le rapport, lancer les groupes manquants, fermer le
 classeur, puis **Update qualification report…** : les nouveaux runs du même
 YAML sont cochés, ceux écartés restent écartés, les annotations suivent chaque
-test. Garder la colonne masquée **Test ID**.
+ligne. Garder la colonne masquée **Row ID**.
 
 ## Export Excel des résultats conservés dans le tree — v1.9.0
 

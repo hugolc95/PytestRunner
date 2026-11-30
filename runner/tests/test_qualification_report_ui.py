@@ -52,13 +52,18 @@ def test_dialog_shows_what_each_run_gives_and_starts_from_a_run(window, qtbot):
     assert list(rows) == ['new', 'other-yaml', 'old']  # Plus recent d'abord.
     assert rows['other-yaml'].checkState(DATE) == Qt.Unchecked and rows['other-yaml'].text(YAML) == 'Other YAML'
     assert rows['new'].text(GIVES) == '2 tests' and rows['old'].text(GIVES) == '1 tests'
-    assert 'Coverage 100 %' in view.coverage.text()
+    assert view.percent.text() == '100 %' and view.delta.isHidden()
+    assert view.missing.text() == 'Every collected file has at least one verdict.'
     view.tree.setCurrentItem(rows['new'])
     view.start_from_selected()
     assert rows['old'].checkState(DATE) == Qt.Unchecked and rows['old'].text(GIVES) == '—'
     assert rows['other-yaml'].checkState(DATE) == Qt.Unchecked
     assert [entry.id for entry in view.selected_runs()] == ['new']
-    assert 'Coverage 67 %' in view.coverage.text() and '1 not run yet' in view.coverage.text()
+    # L'effet du clic se lit en tete : pourcentage, ecart et compteurs.
+    assert view.percent.text() == '66 %' and view.delta.text() == '-1 tests'
+    assert view.not_run.text() == '1 not run yet' and view.bar.value() == 2
+    rows['old'].setCheckState(DATE, Qt.Checked)
+    assert view.percent.text() == '100 %' and view.delta.text() == '+1 tests'
 
 
 def test_update_keeps_excluded_runs_unchecked_and_proposes_new_ones(window, qtbot):
@@ -81,12 +86,13 @@ def test_create_then_update_report_in_background(window, qtbot, tmp_path, monkey
     monkeypatch.setattr(exporter, 'offer_open', lambda *args: opened.append(args))
     window.tree_results.qualification_action.trigger()
     qtbot.waitUntil(lambda: exporter.worker is None)
-    assert opened and opened[-1][1].startswith('Coverage 67 %')
+    assert opened and opened[-1][1].startswith('Coverage 66 %')
     assert window.status_label.text() == 'Qualification report saved'
     assert window.settings.value(exporter.report_key(window)) == str(destination)
     book = load_workbook(destination)
     ws = book['Results']
-    ws.cell(q.FIRST + 1, q.COLUMNS.index('Jira ticket') + 1).value = 'CARD-7'
+    pin = next(r for r in range(q.FIRST, ws.max_row + 1) if ws.cell(r, len(q.COLUMNS)).value == 'test:' + NODES[1])
+    ws.cell(pin, q.COLUMNS.index('Jira ticket') + 1).value = 'CARD-7'
     book.save(destination)
 
     archive(window, 'Rerun', 20, {NODES[1]: 'PASSED', NODES[2]: 'PASSED'})
@@ -98,7 +104,7 @@ def test_create_then_update_report_in_background(window, qtbot, tmp_path, monkey
     assert info.version == 'FW 2.1' and set(info.included) == {'ATR', 'Rerun'}
     rows = list(load_workbook(destination)['Results'].iter_rows(min_row=q.FIRST, values_only=True))
     pin = next(row for row in rows if row[-1] == 'test:' + NODES[1])
-    assert pin[2] == 'PASSED' and pin[q.COLUMNS.index('Jira ticket')] == 'CARD-7'
+    assert pin[1] == 'PASSED' and pin[q.COLUMNS.index('Jira ticket')] == 'CARD-7'
 
 
 def test_update_rejects_a_report_from_another_project(window, qtbot, tmp_path, monkeypatch):

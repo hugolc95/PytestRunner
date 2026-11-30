@@ -580,24 +580,32 @@ group by group, into one Excel file. Nothing is run again. In <i>All tests</i>,
 open <i>More tree actions</i> or right-click in the tree, then choose
 <b>Qualification report…</b>. Choose the reader and a version label such as
 <i>FW 2.1</i>.</p>
-<p>The dialog lists the archived runs of this project on that reader, newest
+<p>The coverage panel at the top shows the percentage of collected cases with
+a verdict, the tests that are complete, partial or not run yet, and the files
+still to run. Each time you check or uncheck a run, the change appears next to
+the percentage, for example +6 tests.</p>
+<p>Below, the archived runs of this project on that reader are listed newest
 first. <i>Gives to report</i> shows how many tests each checked run still
-supplies: an old run fully run again since gives nothing. Runs with another
-YAML content are marked <i>Other YAML</i> and stay unchecked. Select the first
-run of the version and choose <b>Start from selected run</b> to leave out older
-runs. The coverage line counts tests that are complete, partial or not run yet.</p>
+supplies: an old run fully run again since gives nothing. Unchecked runs are
+dimmed. Runs with another YAML content are marked <i>Other YAML</i> and stay
+unchecked. Select the first run of the version and choose
+<b>Start from selected run</b> to leave out older runs.</p>
 <p>For each test, the latest checked run wins. Within one run, a repeated test
 keeps its worst verdict and is flagged <i>Unstable</i>. A NOT RUN never replaces
 an earlier verdict. A recent SKIPPED is kept and flagged <i>Was PASSED</i> (or
 the earlier verdict). Parameterized cases are grouped on one test row.</p>
-<p>The workbook has two sheets. <i>Summary</i> shows coverage, verdicts per group
-and the runs included. <i>Results</i> has one row per test with its verdict, the
-run that gave it and the number of tries; cell notes give the details. Type Jira
-tickets and comments in <i>Results</i>, and add your own columns on the right.</p>
+<p>The workbook has two sheets. <i>Summary</i> shows coverage, verdicts per
+top-level group, the failed tests with a link to their row, and the runs
+included. <i>Results</i> follows the test tree: groups, sub-groups, files,
+classes, tests and parameters, each parent summarizing what it contains.
+<i>Detail in Excel</i> chooses what is open when the workbook opens: Groups,
+Sub-groups, Files, Tests or Parameters. In Excel, use + / − or the outline
+numbers on the left to show more or less. Type Jira tickets and comments on any
+row, from a whole group to one parameter, and add your own columns on the right.</p>
 <p>To complete the report later, run the missing groups as usual, save and close
 the workbook, then choose <b>Update qualification report…</b>. New runs with the
 report's YAML are checked; runs you left out stay unchecked. Jira tickets,
-comments and your columns follow each test. Keep the hidden <i>Test ID</i> column.</p>
+comments and your columns follow each row. Keep the hidden <i>Row ID</i> column.</p>
 """,
     ),
     HelpTopic(

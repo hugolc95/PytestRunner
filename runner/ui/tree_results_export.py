@@ -134,7 +134,7 @@ class TreeResultsExporter(QObject):
                 return
             # Le rapport garde le YAML de sa qualification, meme si le YAML courant a change.
             options.update(readers=(info.reader,), reader=info.reader, version=info.version, yaml=info.yaml,
-                           included=info.included, known=info.known, update=True,
+                           included=info.included, known=info.known, update=True, level=info.level,
                            yaml_label='YAML of this report' if info.yaml == yaml
                            else 'YAML of this report (not the current one)')
         else:
@@ -151,6 +151,7 @@ class TreeResultsExporter(QObject):
             if dialog.exec() != QDialog.Accepted:
                 return
             runs, reader, version = dialog.selected_runs(), dialog.selected_reader(), dialog.version.text().strip()
+            level = dialog.selected_level()
             known = tuple(entry.id for entry in dialog.runs)
         finally:
             dialog.deleteLater()
@@ -169,7 +170,7 @@ class TreeResultsExporter(QObject):
         # Les runs deja connus du rapport restent connus, meme purges de l'historique.
         known = tuple(dict.fromkeys([*options.get('known', ()), *known]))
         report = dict(workspace=workspace, yaml=options['yaml'], reader=reader, version=version,
-                      nodeids=window.model.nodeids(), runs=runs, known=known)
+                      nodeids=window.model.nodeids(), runs=runs, known=known, level=level)
         worker = QualificationReportWorker(Path(destination), report, self.host)
         self.report_location = (self.report_key(window), str(destination))
         self.launch(window, worker, 'Writing qualification report…')
