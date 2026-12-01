@@ -11,6 +11,7 @@ from collections import Counter
 from copy import copy
 from dataclasses import dataclass
 from datetime import datetime
+import gc
 from hashlib import sha256
 from html import escape
 from importlib.resources import files
@@ -19,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import re
+from shutil import copyfileobj
 from tempfile import NamedTemporaryFile
 import warnings
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -53,6 +55,9 @@ FONT = Font(name='Aptos', size=11, color='182333')
 WRAP = Alignment(vertical='center', wrap_text=True)
 NOTES = 'F1F7FD'
 GROUP_FILL = 'EAF0FA'
+# Excel stores each cell note with a separate legacy drawing shape. Tens of
+# thousands of identical provenance notes can consume >1 GB while saving.
+PROVENANCE_NOTE_LIMIT = 20000
 
 
 # ---------------------------------------------------------------------------
@@ -80,7 +85,7 @@ def eligible_runs(entries, workspace, reader):
     """
     key = workspace_key(workspace)
     runs = [entry for entry in entries
-            if workspace_key(entry.workspace) == key and entry.reader == reader and run_verdicts(entry)]
+            if workspace_key(entry.workspace) == key and entry.reader == reader and has_verdicts(entry)]
     return tuple(sorted(runs, key=lambda entry: entry.timestamp, reverse=True))
 
 
@@ -89,7 +94,7 @@ def readers_with_runs(entries, workspace):
     key, seen = workspace_key(workspace), {}
     for entry in sorted(entries, key=lambda entry: entry.timestamp, reverse=True):
         if (workspace_key(entry.workspace) == key
-                and entry.reader not in seen and run_verdicts(entry)):
+                and entry.reader not in seen and has_verdicts(entry)):
             seen[entry.reader] = entry.timestamp
     return tuple(seen)
 
@@ -98,6 +103,12 @@ def _executed(name):
     status = Status.__members__.get(str(name))
     # NOT RUN signale une execution manquante : il n'efface jamais un vrai verdict.
     return status if status in VERDICTS else None
+
+
+def has_verdicts(entry):
+    """Existence check for menus: don't allocate every run's full verdict map."""
+    return (any(_executed(name) is not None for name in entry.test_statuses.values())
+            or any(_executed(name) is not None for _, name in entry.executions))
 
 
 def run_verdicts(entry):
@@ -381,11 +392,12 @@ class ReportInfo:
     level: str = DEFAULT_LEVEL
 
 
-def _open(path):
+def _open(path, *, read_only=False):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
-        book = load_workbook(path)
+        book = load_workbook(path, read_only=read_only)
     if caught:
+        book.close()
         raise ValueError('This workbook uses Excel features that cannot be kept: '
                          + '; '.join(str(w.message) for w in caught)
                          + '. Save a simpler copy, then update it.')
@@ -420,7 +432,9 @@ def _info(book):
 
 
 def read_report(path):
-    book = _open(path)
+    # Only metadata is needed by the dialog. Loading all Results cells here
+    # froze the GUI and doubled memory before the update worker even started.
+    book = _open(path, read_only=True)
     try:
         return _info(book)
     finally:
@@ -585,6 +599,8 @@ def _headers(readers, custom):
 def _results(ws, info, rows, saved, old_headers):
     readers = info.readers
     single = len(readers) == 1
+    compact_sources = not single and len(rows) * len(readers) > PROVENANCE_NOTE_LIMIT
+    source_cells = {}
     custom = [name for name in old_headers if _custom(name)]
     headers = _headers(readers, custom)
     widths = {'Name': 60, 'Verdict': 28, 'Cases': 9, 'Tries': 8, 'Date': 17, 'Run': 24, 'Flag': 18,
@@ -592,7 +608,8 @@ def _results(ws, info, rows, saved, old_headers):
     widths.update({VERDICT_PREFIX + (reader or 'No reader'): 26 for reader in readers})
     _base(ws, f'Qualification {info.version} · Results',
           f'Detail shown: {info.level} · Use + / − or the outline numbers on the left to change the detail · '
-          'Add Jira tickets and comments on any row', headers, widths)
+          + ('Click a verdict for its source run; notes show repeated executions'
+             if compact_sources else 'Add Jira tickets and comments on any row'), headers, widths)
     cols = {name: i for i, name in enumerate(headers, 1)}
     verdict_cols = [cols['Verdict']] if single else [cols[VERDICT_PREFIX + (r or 'No reader')] for r in readers]
     ws.column_dimensions[letter(cols['Row ID'])].hidden = True
@@ -658,7 +675,11 @@ def _results(ws, info, rows, saved, old_headers):
             verdict = ws.cell(r, c)
             _text(verdict, _verdict_text(row, reader))
             _paint(verdict, category(row, reader))
-            note = _note(row, reader, detailed=not single)
+            if compact_sources:
+                latest = row.latest(reader)
+                if latest:
+                    source_cells.setdefault((reader, latest.entry.id), []).append(verdict)
+            note = _note(row, reader, detailed=not single and not compact_sources)
             if note:
                 verdict.comment = Comment(note, 'Pytest Runner')
         if values.get('Flag'):
@@ -685,7 +706,7 @@ def _results(ws, info, rows, saved, old_headers):
         _text(ws.cell(r, cols['Row ID']), key)
         _annotations(ws, r, cols, old, custom)
     ws.sheet_format.outlineLevelRow = min(max((row.depth for row in rows), default=0), 7)
-    return cols, len(retained), anchors
+    return cols, len(retained), anchors, source_cells
 
 
 def _annotated(row, custom):
@@ -714,7 +735,7 @@ def _header(ws, r, count):
         ws.cell(r, c).alignment = WRAP
 
 
-def _summary(ws, info, rows, runs, nodeids, results, cols, positions, anchors, retained):
+def _summary(ws, info, rows, runs, nodeids, results, cols, positions, anchors, retained, source_cells):
     readers = info.readers
     covers = {reader: _cover(rows, reader) for reader in readers}
     entries = [entry for reader in readers for entry in runs[reader]]
@@ -731,7 +752,7 @@ def _summary(ws, info, rows, runs, nodeids, results, cols, positions, anchors, r
     tests = [row for row in rows if row.kind is Kind.TEST]
     end = max(results._current_row, FIRST)
     span = lambda name: f"'Results'!${letter(cols[name])}${FIRST}:${letter(cols[name])}${end}"
-    caches = {}
+    caches, source_caches = {}, {}
     metrics = [('Tests', len(tests), 'Parameterized cases are grouped under their test.')]
     if len(readers) > 1:
         metrics.append(('Tests with reader differences', sum(row.differs(readers) for row in tests),
@@ -805,6 +826,13 @@ def _summary(ws, info, rows, runs, nodeids, results, cols, positions, anchors, r
             own = run_fingerprint(entry)
             r = _row(ws, [run_label(entry), run_date(entry), reader or 'No reader', entry.summary, '',
                           f'{given[entry.id]} tests', 'Same' if own == info.yaml else f'Other ({own or "none"})'])
+            for cell in source_cells.pop((reader, entry.id), ()):
+                # HYPERLINK formulas work in Excel 2016 and avoid its 65,530
+                # native-hyperlink limit (30,000 cases x 3 readers exceeds it).
+                value = str(cell.value)
+                source_caches[cell.coordinate] = value
+                label = value.replace('"', '""')
+                cell.value = f"""=HYPERLINK("#'Summary'!A{r}","{label}")"""
             ws.merge_cells(start_row=r, start_column=4, end_row=r, end_column=5)
             if own != info.yaml:
                 ws.cell(r, 7).font = Font(name='Aptos', bold=True, color='9A3412')
@@ -813,7 +841,7 @@ def _summary(ws, info, rows, runs, nodeids, results, cols, positions, anchors, r
                  'Keep the Results headers and the hidden Row ID column; add your own columns on the right.'):
         r = _row(ws, [text])
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=7)
-    return caches, covers
+    return caches, covers, source_caches
 
 
 def _cache_formulas(path, caches):
@@ -824,8 +852,14 @@ def _cache_formulas(path, caches):
     try:
         with ZipFile(path) as src, ZipFile(temporary, 'w', ZIP_DEFLATED) as dst:
             for item in src.infolist():
-                data = src.read(item.filename)
                 values = caches.get(item.filename)
+                if not values:
+                    # Results XML can be tens of MB. It is not modified here:
+                    # stream it instead of holding a second full sheet in RAM.
+                    with src.open(item) as source, dst.open(copy(item), 'w') as target:
+                        copyfileobj(source, target, 1024 * 1024)
+                    continue
+                data = src.read(item.filename)
                 if values:
                     def replace(match):
                         value = values.get(match[2].decode())
@@ -843,6 +877,22 @@ def _cache_formulas(path, caches):
         temporary.unlink(missing_ok=True)
 
 
+@dataclass(frozen=True, slots=True)
+class SavedCell:
+    """Editable content without Cell -> Worksheet -> old workbook ownership."""
+    value: object
+    data_type: str
+    _style: object
+    comment: object
+    hyperlink: object
+    coordinate: str
+
+    @classmethod
+    def capture(cls, cell):
+        return cls(cell.value, cell.data_type, copy(cell._style), copy(cell.comment),
+                   copy(cell.hyperlink), cell.coordinate)
+
+
 def _saved(book):
     ws = book['Results']
     headers = [cell.value for cell in ws[HEADER]]
@@ -851,16 +901,22 @@ def _saved(book):
     cols = {name: i for i, name in enumerate(headers, 1)}
     if not {'Row ID', 'Jira ticket', 'Comment'} <= set(cols):
         raise ValueError('Keep the Results headers and the hidden Row ID column to update this report.')
-    saved = {}
+    saved, seen = {}, set()
+    editable = ['Name', 'Jira ticket', 'Comment', *(name for name in headers if _custom(name))]
+    editable = [name for name in editable if name in cols]
     for cells in ws.iter_rows(min_row=FIRST):
         key = cells[cols['Row ID'] - 1].value
         if not key:
             if any(cell.value is not None for cell in cells):
                 raise ValueError(f'Results row {cells[0].row} has no Row ID. The report has not been updated.')
             continue
-        if not isinstance(key, str) or key in saved:
+        if not isinstance(key, str) or key in seen:
             raise ValueError('Duplicate or invalid Row ID. The report has not been updated.')
-        saved[key] = {name: cells[c - 1] for name, c in cols.items()}
+        seen.add(key)
+        # Generated verdict cells never need to be retained. Detached copies
+        # preserve editable formulas, styles, comments and links, without keeping
+        # every cell of the old Results/Summary alive during the new export.
+        saved[key] = {name: SavedCell.capture(cells[cols[name] - 1]) for name in editable}
     return headers, saved
 
 
@@ -895,6 +951,9 @@ def write_report(destination, *, workspace, yaml, readers, version, nodeids, run
         old_headers, saved = _saved(book)
         for name in ('Summary', 'Results', META):
             book.remove(book[name])
+        # Worksheets and cells form ownership cycles. Release the removed sheets
+        # before allocating their replacements, rather than doubling peak RAM.
+        gc.collect()
     else:
         book = Workbook(); book.remove(book.active)
         old_headers, saved = [], {}
@@ -904,12 +963,13 @@ def write_report(destination, *, workspace, yaml, readers, version, nodeids, run
                        for reader in readers}, level)
     rows = tree_rows(nodeids, {reader: merge(runs[reader]) for reader in readers})
     results = book.create_sheet('Results', 0)
-    cols, retained, anchors = _results(results, info, rows, saved, old_headers)
+    cols, retained, anchors, source_cells = _results(results, info, rows, saved, old_headers)
     if results.max_row > 1048576 or results.max_column > 16384:
         raise ValueError('This collection exceeds the Excel worksheet size limit.')
     positions = {row.key: FIRST + i for i, row in enumerate(rows)}
     summary = book.create_sheet('Summary', 0)
-    caches, covers = _summary(summary, info, rows, runs, nodeids, results, cols, positions, anchors, retained)
+    caches, covers, source_caches = _summary(summary, info, rows, runs, nodeids, results, cols, positions,
+                                            anchors, retained, source_cells)
     meta = book.create_sheet(META)
     meta.sheet_state = 'veryHidden'
     for ref, value in (('A1', SCHEMA), ('B1', info.workspace), ('C1', yaml),
@@ -926,7 +986,8 @@ def write_report(destination, *, workspace, yaml, readers, version, nodeids, run
         with NamedTemporaryFile(dir=destination.parent, suffix='.xlsx', delete=False) as stream:
             temporary = Path(stream.name)
         book.save(temporary)
-        _cache_formulas(temporary, {'xl/worksheets/sheet1.xml': caches})
+        _cache_formulas(temporary, {'xl/worksheets/sheet1.xml': caches,
+                                   'xl/worksheets/sheet2.xml': source_caches})
         if original is None and destination.exists():
             raise FileExistsError('A file was created at this path meanwhile. Choose another name.')
         if original is not None and (not destination.exists()

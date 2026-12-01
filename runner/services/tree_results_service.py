@@ -4,6 +4,39 @@ from PySide6.QtCore import QThread
 from runner.domain.tree_results_export import export_tree_results_xlsx
 
 
+class QualificationAnalysisWorker(QThread):
+    """Pure Python preview data; never read or write a widget in this thread."""
+
+    def __init__(self, *, build=None, index=None, reader=None, selected=(), parent=None):
+        super().__init__(parent)
+        self.build, self.index, self.reader = build, index, reader
+        self.selected = frozenset(selected)
+        self.value, self.error = None, ''
+
+    def run(self):
+        from concurrent.futures import CancelledError
+        from runner.domain.qualification_analysis import QualificationIndex
+        try:
+            if self.build is not None:
+                options = self.build
+                index = QualificationIndex(options['nodeids'], options['entries'], options['workspace'],
+                                           options['readers'], self.isInterruptionRequested)
+                selections, analyses = index.prepare(options['yaml'], options['included'], options['known'])
+                # The index is reused by later workers, each with its own cancellation token.
+                index.cancelled = lambda: False
+                self.value = (index, selections, analyses)
+            else:
+                self.index.cancelled = self.isInterruptionRequested
+                self.value = self.index.analyze(self.reader, self.selected)
+        except CancelledError:
+            pass
+        except Exception as exc:
+            self.error = f'{type(exc).__name__}: {exc}'
+        finally:
+            if self.index is not None:
+                self.index.cancelled = lambda: False
+
+
 class TreeResultsExportWorker(QThread):
     def __init__(self, destination, snapshot, entries=(), parent=None):
         super().__init__(parent)

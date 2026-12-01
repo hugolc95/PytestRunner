@@ -8,7 +8,7 @@
 Les reglages du fichier (version, niveau de detail) viennent en dernier, a
 cote du bouton qui l'ecrit.
 """
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QSignalBlocker
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
                                QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton,
@@ -145,6 +145,15 @@ class QualificationDialog(QDialog):
         self.runs, self.same, self._previous = (), {}, None
         self.eligible, self.selections, self.stats, self.cards = {}, {}, {}, {}
         self.current = None
+        self._index = None
+        self._analyses = {}
+        self._analysis_worker = None
+        self._pending_readers = set()
+        self._pending_done = None
+        self._preview_error = ''
+        # Small reports remain immediate; large histories never compute in a Qt slot.
+        self._background = (len(self.nodeids) >= 2000 or len(self.entries) >= 100
+                            or sum(len(e.test_statuses) + len(e.executions) for e in self.entries) >= 10000)
         self.setWindowTitle('Update qualification report' if update else 'Qualification report')
         self.resize(1080, 820)
         layout = QVBoxLayout(self)
@@ -241,47 +250,120 @@ class QualificationDialog(QDialog):
         self.buttons.rejected.connect(self.reject)
         bottom.addWidget(self.buttons)
         layout.addWidget(footer)
-
-        for reader in self.reader_names:
-            self._prepare(reader)
-        start = current if current in self.reader_names else (self.reader_names[0] if self.reader_names else None)
-        if start is not None:
-            self.show_reader(start)
-        self._refresh_overview()
+        self._initial_reader = current if current in self.reader_names else next(iter(self.reader_names), None)
+        self._selection_controls = [self.tree, self.start_button, *[controls.itemAt(i).widget()
+                                    for i in range(controls.count()) if controls.itemAt(i).widget()]]
+        self._set_loading(True)
+        options = dict(nodeids=self.nodeids, entries=self.entries, workspace=self.workspace,
+                       readers=self.reader_names, yaml=self.yaml, included=self.included, known=self.known_ids)
+        if self._background:
+            from runner.services.tree_results_service import QualificationAnalysisWorker
+            worker = QualificationAnalysisWorker(build=options, parent=self)
+            self._launch_analysis(worker)
+        else:
+            from runner.domain.qualification_analysis import QualificationIndex
+            try:
+                index = QualificationIndex(self.nodeids, self.entries, self.workspace, self.reader_names)
+                selections, analyses = index.prepare(self.yaml, self.included, self.known_ids)
+                self._loaded(index, selections, analyses)
+            except Exception as exc:
+                self._preview_error = f'{type(exc).__name__}: {exc}'
+                self.summary.setText('Cannot calculate qualification: ' + self._preview_error)
 
     # -- Selections par lecteur -----------------------------------------------
 
-    def _prepare(self, reader):
-        """Selection initiale d'un lecteur, calculee une fois puis conservee."""
-        runs = q.eligible_runs(self.entries, self.workspace, reader)
-        self.eligible[reader] = runs
-        included = None if self.included is None else set(self.included.get(reader, ()))
-        known = set(self.known_ids.get(reader, ()))
-        chosen = set()
-        for entry in runs:
-            same = q.run_fingerprint(entry) == self.yaml
-            self.same[(reader, entry.id)] = same
-            # Mise a jour : les runs deja inclus restent coches, ceux ecartes
-            # volontairement restent ecartes, les nouveaux du meme YAML sont proposes.
-            keep = entry.id in included if included is not None and entry.id in known else same
-            if keep:
-                chosen.add(entry.id)
-        self.selections[reader] = chosen
-        self._update_reader(reader)
+    @property
+    def analysis_ready(self):
+        return self._index is not None and self._analysis_worker is None and not self._pending_readers
 
-    def _update_reader(self, reader):
-        runs = self.selected_runs(reader)
-        stats = q.reader_stats(self.nodeids, runs)
-        self.stats[reader] = stats
-        self.cards[reader].show_stats(stats, len(runs))
-        return stats
+    def _set_loading(self, loading):
+        for control in self._selection_controls:
+            control.setEnabled(not loading)
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+        if loading:
+            self.summary.setText('Loading qualification history…')
+            for card in self.cards.values():
+                card.percent.setText('…')
+
+    def _launch_analysis(self, worker):
+        self._analysis_worker = worker
+        worker.finished.connect(self._analysis_finished)
+        worker.start()
+
+    def _loaded(self, index, selections, analyses):
+        self._index = index
+        self.eligible = index.eligible
+        self.same = {key: value == self.yaml for key, value in index.fingerprints.items()}
+        self.selections = selections
+        for reader, analysis in analyses.items():
+            self._store_analysis(reader, frozenset(selections[reader]), analysis)
+        self._set_loading(False)
+        if self._initial_reader is not None:
+            self.show_reader(self._initial_reader)
+        self._refresh_overview()
+
+    def _store_analysis(self, reader, selected, analysis):
+        self._analyses[reader] = (selected, analysis)
+        self.stats[reader] = analysis.stats
+        self.cards[reader].show_stats(analysis.stats, len(selected))
+
+    def _analysis_finished(self):
+        worker = self._analysis_worker
+        self._analysis_worker = None
+        try:
+            if self._pending_done is not None:
+                result, self._pending_done = self._pending_done, None
+                self._pending_readers.clear()
+                super().done(result)
+                return
+            if worker.error:
+                self._preview_error = worker.error
+                self.summary.setText('Cannot calculate qualification: ' + worker.error)
+                self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+                return
+            if worker.value is not None:
+                if worker.build is not None:
+                    self._loaded(*worker.value)
+                elif worker.selected == frozenset(self.selections[worker.reader]):
+                    self._store_analysis(worker.reader, worker.selected, worker.value)
+                    if self.current == worker.reader:
+                        self._present_analysis(worker.value)
+            self._run_pending()
+            self._refresh_overview()
+        finally:
+            worker.deleteLater()
+
+    def _run_pending(self):
+        if self._analysis_worker is not None or not self._pending_readers:
+            return
+        reader = self.current if self.current in self._pending_readers else next(iter(self._pending_readers))
+        self._pending_readers.discard(reader)
+        selected = frozenset(self.selections[reader])
+        cached = self._analyses.get(reader)
+        if cached is not None and cached[0] == selected:
+            if reader == self.current:
+                self._present_analysis(cached[1])
+            self._run_pending()
+        elif self._background:
+            from runner.services.tree_results_service import QualificationAnalysisWorker
+            self._launch_analysis(QualificationAnalysisWorker(index=self._index, reader=reader,
+                                                              selected=selected, parent=self))
+        else:
+            analysis = self._index.analyze(reader, selected)
+            self._store_analysis(reader, selected, analysis)
+            if reader == self.current:
+                self._present_analysis(analysis)
 
     def _reader_included(self, reader, _checked):
-        self._update_reader(reader)
+        if reader in self.stats:
+            self.cards[reader].show_stats(self.stats[reader], len(self.selections[reader]))
         self._refresh_overview()
 
     def show_reader(self, reader):
         """Affiche les runs d'un lecteur sans toucher a la selection des autres."""
+        if self._index is None:
+            self._initial_reader = reader
+            return
         self.current = reader
         for name, card in self.cards.items():
             card.set_selected(name == reader)
@@ -359,8 +441,15 @@ class QualificationDialog(QDialog):
             return
         self.selections[self.current] = {entry.id for entry, item in self.items()
                                          if item.checkState(DATE) == Qt.Checked}
-        runs = self.selected_runs()
-        given = q.contributions(runs, self.nodeids)
+        self._pending_readers.add(self.current)
+        self._run_pending()
+        self._refresh_overview()
+
+    def _present_analysis(self, analysis):
+        # Painting a run row emits itemChanged too. Never let decoration or
+        # contribution text recursively enter refresh (native stack overflow).
+        blocker = QSignalBlocker(self.tree)
+        given = analysis.contributions
         bold = QFont(self.tree.font())
         bold.setBold(True)
         for entry, item in self.items():
@@ -372,7 +461,7 @@ class QualificationDialog(QDialog):
             color = QColor(t.TEXT if checked else t.TEXT_FAINT)
             for column in (DATE, RUN, RESULTS, GIVES):
                 item.setForeground(column, QBrush(color))
-        stats = self._update_reader(self.current)
+        stats = analysis.stats
         tested = stats.cover.tests - stats.cover.not_run
         if self._previous is not None and tested != self._previous:
             change = tested - self._previous
@@ -381,15 +470,20 @@ class QualificationDialog(QDialog):
             self.delta.setStyleSheet(_chip(color))
             self.delta.show()
         self._previous = tested
-        self._refresh_overview()
+        del blocker
 
     def _refresh_overview(self):
         """Tableau groupes x lecteurs inclus, resume et bouton."""
+        if self._index is None or self._preview_error:
+            return
         readers = self.selected_readers()
         groups = []
+        seen = set()
+        lookup = {reader: {s.name: s for s in self.stats[reader].groups} for reader in readers}
         for reader in readers:
             for state in self.stats[reader].groups:
-                if state.name not in groups:
+                if state.name not in seen:
+                    seen.add(state.name)
                     groups.append(state.name)
         self.groups.clear()
         self.groups.setColumnCount(2 + len(readers))
@@ -399,7 +493,7 @@ class QualificationDialog(QDialog):
         for row, name in enumerate(groups):
             self.groups.setItem(row, 0, QTableWidgetItem(name))
             for column, reader in enumerate(readers, 2):
-                state = next((s for s in self.stats[reader].groups if s.name == name), None)
+                state = lookup[reader].get(name)
                 if state is None:
                     continue
                 if self.groups.item(row, 1) is None:
@@ -420,14 +514,35 @@ class QualificationDialog(QDialog):
             header.setMinimumSectionSize(90)
         selection = self.selection()
         empty = [_name(reader) for reader, runs in selection.items() if not runs]
-        if not selection:
+        if not self.analysis_ready:
+            text = 'Updating coverage…'
+        elif not selection:
             text = 'Include at least one reader.'
         elif empty:
             text = 'No run checked for ' + ', '.join(empty) + '.'
         else:
             text = ' · '.join(f'{_name(reader)} {self.stats[reader].cover.percent} %' for reader in selection)
         self.summary.setText(text)
-        ok = bool(selection) and not empty
+        ok = self.analysis_ready and bool(selection) and not empty
         button = self.buttons.button(QDialogButtonBox.Ok)
         button.setEnabled(ok)
         button.setToolTip('' if ok else text)
+
+    def done(self, result):
+        if result == QDialog.Accepted and (not self.analysis_ready or self._preview_error):
+            return
+        # A modal dialog must not destroy its QThread while a large history is
+        # still being indexed. Cancel cooperatively; finish through Qt's loop.
+        if self._analysis_worker is not None:
+            self._pending_done = result
+            self._analysis_worker.requestInterruption()
+            self.summary.setText('Closing qualification…')
+            return
+        super().done(result)
+
+    def closeEvent(self, event):
+        if self._analysis_worker is not None:
+            event.ignore()
+            self.reject()
+        else:
+            super().closeEvent(event)

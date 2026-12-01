@@ -1,5 +1,23 @@
 # Pytest Runner GUI
 
+## Qualifications volumineuses — v1.10.1
+
+L'ouverture et les changements de sélection des gros historiques sont calculés
+en arrière-plan. Les verdicts sont indexés une seule fois ; décocher un run ne
+reconstruit plus l'arbre complet et la décoration des lignes ne déclenche plus
+de recalcul récursif. Le bouton de création attend le dernier calcul, même
+après plusieurs changements rapides. Annuler pendant le chargement ferme le
+dialogue après l'arrêt de son calcul, sans détruire un thread actif.
+
+La mise à jour lit d'abord les seules métadonnées du classeur. À l'écriture,
+les anciennes feuilles sont libérées avant leurs remplaçantes, en conservant
+les tickets, commentaires, styles et colonnes personnelles. Pour les gros
+rapports avec plusieurs readers, cliquer sur un verdict mène au run source
+dans **Summary** : ces liens remplacent des dizaines de milliers de notes
+identiques, très coûteuses en mémoire. Les notes des tentatives répétées restent
+présentes. Les liens sont des formules compatibles Excel 2016, avec les
+verdicts mis en cache pour les visionneuses sans moteur de calcul.
+
 ## Rapport de qualification par reader — v1.10.0
 
 Le rapport de qualification rassemble, pour un ou plusieurs readers, les runs
