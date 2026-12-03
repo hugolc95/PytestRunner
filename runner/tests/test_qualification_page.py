@@ -179,3 +179,44 @@ def test_export_excel_from_the_page_in_the_background(window, qtbot, tmp_path, m
     assert opened == [destination] and page.export_button.isEnabled()
     assert load_workbook(destination).sheetnames == ['Overview', 'Results', 'Runs']
     assert window.settings.value(page.export_key()) == str(destination.parent)
+
+
+def test_compare_two_versions_on_common_readers(window, qtbot, tmp_path, monkeypatch):
+    from openpyxl import load_workbook
+    archive(window, 'v1', 10, {NODES[0]: 'PASSED', NODES[1]: 'FAILED', NODES[2]: 'PASSED'})
+    archive(window, 'v2', 30, {NODES[0]: 'FAILED', NODES[1]: 'PASSED'})
+    page = window.qualification_page
+    base = page.store.create(name='V1', workspace=window.workspace.path, yaml=page._current_yaml(),
+                             readers=('Reader A', 'Reader Z'), since=T0)
+    base.closed = T0 + 20
+    page.store.save(base)
+    current = page.store.create(name='V2', workspace=window.workspace.path, yaml=page._current_yaml(),
+                                readers=('Reader A',), since=T0 + 20)
+    window._show_page('qualification')
+    page.refresh()
+    page.list.setCurrentRow([q.id for q in page.qualifications].index(current.id))
+    actions = [a for a in page.compare_button.menu().actions() if not a.isSeparator()]
+    assert [a.text() for a in actions] == ['V1 · closed ' + __import__('datetime').datetime.fromtimestamp(T0 + 20).strftime('%Y-%m-%d')]
+    actions[0].trigger()
+    assert page.title.text() == 'V2  vs  V1' and page.compare_button.text() == 'Comparing with V1'
+    assert page.compare_buttons['Regression'].isVisibleTo(page) and not page.filter_buttons['failed'].isVisibleTo(page)
+    table = rows(page)
+    assert table[0][2] == '1 regression +'
+    assert [row[2] for row in table[1:]] == ['Regression', 'Fixed', 'Not rerun']
+    assert '1 regression' in page._reader_widgets[0].legend.text()
+    page.compare_buttons['Fixed'].click()
+    assert [row[0] for row in rows(page)] == ['test_card.py', 'test_pin']
+    page.view.setCurrentIndex(page.proxy.index(0, 0, page.proxy.index(0, 0)))
+    assert page.detail_table.horizontalHeaderItem(2).text() == 'V1'
+    assert page.detail_table.item(0, 2).text() == 'FAILED' and page.detail_table.item(0, 3).text() == 'Fixed'
+    destination = tmp_path / 'compare.xlsx'
+    monkeypatch.setattr('runner.ui.qualification_page.QFileDialog.getSaveFileName', lambda *_: (str(destination), ''))
+    monkeypatch.setattr(page, 'offer_open', lambda path: None)
+    page.export()
+    qtbot.waitUntil(lambda: page.export_worker is None, timeout=30000)
+    book = load_workbook(destination)
+    assert book.sheetnames == ['Overview', 'Comparison', 'Results', 'Runs']
+    lines = [row for row in book['Comparison'].iter_rows(min_row=7, values_only=True) if row[0]]
+    assert lines[0][:2] == ('test_card.py / test_read', 'PASSED → FAILED · Regression')
+    page.compare_with(None)
+    assert page.title.text() == 'V2' and page.filter_buttons['all'].isChecked()

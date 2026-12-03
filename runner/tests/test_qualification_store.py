@@ -144,3 +144,40 @@ def test_export_is_a_read_only_workbook_with_overview_results_and_runs(tmp_path)
     assert import_notes(old, q) == (1, 1)
     assert q.notes['test:tests/test_atr.py::test_cold']['jira'] == 'OLD-1'
     assert q.notes['test:tests/test_atr.py::test_warm']['jira'].endswith('CARD-9')
+
+
+@pytest.mark.parametrize('base, current, expected', [
+    (Status.PASSED, Status.FAILED, 'Regression'), (Status.FAILED, Status.PASSED, 'Fixed'),
+    (Status.ERROR, Status.FAILED, 'Still failing'), (None, Status.PASSED, 'New'),
+    (Status.PASSED, None, 'Not rerun'), (Status.PASSED, Status.PASSED, 'Same'),
+    (Status.FAILED, Status.SKIPPED, 'Changed'), (None, None, '')])
+def test_change_between_two_versions(base, current, expected):
+    assert qs.change(base, current) == expected
+
+
+def test_compare_annotates_the_tree_per_common_reader(tmp_path):
+    store, current = qualification(tmp_path)
+    base = store.create(name='FW 2.0', workspace=str(tmp_path / 'project'), yaml=fingerprint(LAB),
+                        readers=('A', 'C'), since=T0)
+    entries = [run(tmp_path, 'old', 1, {NODES[0]: 'PASSED', NODES[1]: 'FAILED', NODES[2]: 'PASSED',
+                                         'tests/test_gone.py::test_old': 'PASSED'}),
+               run(tmp_path, 'new', 10, {NODES[0]: 'FAILED', NODES[1]: 'PASSED', NODES[3]: 'PASSED'})]
+    base_tracker, current_tracker = qs.Tracker(base), qs.Tracker(current)
+    base.closed = T0 + 5
+    base_tracker.update(entries)
+    current.since = T0 + 5
+    current_tracker.update(entries)
+    board = qs.build_board(NODES, current_tracker)
+    comparison = qs.compare(board, base_tracker, current.readers)
+    assert comparison.readers == ('A',) and comparison.removed == {'A': 1}
+    node = lambda key: board.nodes[key]
+    assert node('test:tests/test_atr.py::test_cold').changes['A'] == 'Regression'
+    assert node('test:tests/test_atr.py::test_warm').changes['A'] == 'Fixed'
+    # Un parametre rejoue et l'autre pas : le test garde son pire verdict de chaque cote.
+    assert node('test:tests/test_apdu.py::TestSelect::test_aid').changes['A'] == 'Same'
+    assert node('case:' + NODES[2]).changes['A'] == 'Not rerun'
+    assert node('case:' + NODES[3]).changes['A'] == 'New'
+    totals = qs.change_totals(board, 'A')
+    assert (totals['Regression'], totals['Fixed'], totals['Same'], totals['']) == (1, 1, 1, 1)
+    assert qs.change_label(node('group:tests / test_atr.py').change_counts['A']) == '1 regression · 1 fixed'
+    assert qs.change_state(node('group:tests / test_atr.py').change_counts['A']) == 'failed'

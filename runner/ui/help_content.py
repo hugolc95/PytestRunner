@@ -1051,6 +1051,13 @@ Run Tests and start a normal run; the qualification updates when it is archived.
 <b>Runs used…</b> lists the runs that count; uncheck one to leave it out, for
 example after a bench problem. Close a qualification when the version is done:
 later runs no longer change it.</p>
+<p><b>Compare with…</b> picks another qualification of the project, for example
+the previous version. The tree then shows, for each reader in both, what
+changed for each test: <i>Regression</i>, <i>Fixed</i>, <i>Still failing</i>,
+<i>New</i> (not run in the other version), <i>Not rerun</i>, <i>Changed</i> or
+<i>Same</i>; groups count their changes. The filters switch to Regressions,
+Fixed, Still failing, New and Not rerun, and the detail panel shows both
+verdicts. Choose <b>Stop comparing</b> in the same menu to go back.</p>
 <p><b>Export Excel</b> writes a workbook to share, as often as you like: choose
 which rows are open in Excel, from Groups to Parameters. <i>Overview</i> shows
 each reader's coverage, the main groups per reader and the failed tests with

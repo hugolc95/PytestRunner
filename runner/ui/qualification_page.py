@@ -29,6 +29,8 @@ from runner.domain.qualification_report import fingerprint, run_date, run_label
 from runner.ui import icons, tokens as t
 
 READERS_PER_ROW = 5
+COMPARE_FILTERS = (('all', 'All'), ('Regression', 'Regressions'), ('Fixed', 'Fixed'),
+                   ('Still failing', 'Still failing'), ('New', 'New'), ('Not rerun', 'Not rerun'))
 FILTERS = (('all', 'All'), ('failed', 'Failed'), ('missing', 'Not run'), ('disagree', 'Readers disagree'))
 STATE_COLORS = {'done': Status.PASSED, 'failed': Status.FAILED, 'partial': Status.SKIPPED,
                 'skipped': Status.SKIPPED, 'missing': None}
@@ -68,6 +70,10 @@ def run_groups(entries, workspace):
 
 
 def _state_color(state):
+    if state == 'info':
+        return t.ACCENT
+    if state == 'same':
+        return t.TEXT_FAINT
     status = STATE_COLORS.get(state)
     return t.TEXT_MUTED if status is None else t.status_color(status)
 
@@ -92,9 +98,13 @@ class BoardModel(QAbstractItemModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.board, self.readers, self.notes, self.labels = None, (), {}, {}
+        self.comparison = None
 
-    def set_board(self, board, readers, notes, labels=None):
+    def set_board(self, board, readers, notes, labels=None, comparison=None):
+        """En comparaison, une colonne par lecteur commun, et ce qui a change."""
         self.beginResetModel()
+        self.comparison = comparison
+        readers = comparison.readers if comparison is not None else readers
         self.board, self.readers, self.notes = board, tuple(readers), notes
         self.labels = labels or {reader: _name(reader) for reader in self.readers}
         self.endResetModel()
@@ -145,7 +155,29 @@ class BoardModel(QAbstractItemModel):
             return node
         reader_columns = range(2, 2 + len(self.readers))
         if column in reader_columns:
-            cell = node.cells[self.readers[column - 2]]
+            reader = self.readers[column - 2]
+            cell = node.cells[reader]
+            if self.comparison is not None:
+                if node.leaf:
+                    label = node.changes.get(reader, '')
+                    state = qs.CHANGE_STATES.get(label, 'missing')
+                else:
+                    # Une cellule de groupe ne montre que le changement le plus
+                    # important : deux libelles debordaient de la colonne.
+                    counts = node.change_counts.get(reader, {})
+                    label, state = qs.change_label(counts, limit=1), qs.change_state(counts)
+                if role == Qt.DisplayRole:
+                    return label or '—'
+                if role == self.StateRole:
+                    return state
+                if role == Qt.ToolTipRole and not node.leaf:
+                    counts = node.change_counts.get(reader, {})
+                    return '\n'.join(qs.change_words(name, counts[name]) for name in qs.CHANGES if counts.get(name))
+                if role == Qt.ToolTipRole and node.leaf:
+                    base = node.base.get(reader)
+                    return (f'{self.comparison.base.name}: {base.label if base else "not run"} → '
+                            f'{cell.verdict.label if cell.verdict else "not run"}')
+                return None
             if role == Qt.DisplayRole:
                 return cell.label(node.leaf)
             if role == self.StateRole:
@@ -222,7 +254,10 @@ class BoardFilter(QSortFilterProxyModel):
             return any(cell.verdict in qs.BAD for cell in node.cells.values())
         if self.mode == 'missing':
             return node.incomplete
-        return node.disagree
+        if self.mode == 'disagree':
+            return node.disagree
+        # Comparaison : le mode est un changement (Regression, Fixed...).
+        return self.mode in getattr(node, 'changes', {}).values()
 
 
 class StateDelegate(QStyledItemDelegate):
@@ -317,6 +352,20 @@ class ReaderSummary(QFrame):
         self.legend.setText(f'<span style="color:{t.TEXT_MUTED}">{cell.run}/{cell.tests} run · {failed}</span>')
         self.legend.setToolTip(f'{cell.run} of {cell.tests} tests run · {cell.failed} failed · '
                                f'{cell.tests - cell.run} not run · {runs} run{"s" if runs != 1 else ""} used')
+
+
+    def show_changes(self, totals, base):
+        """En comparaison : ce qui a change, sous la couverture actuelle."""
+        if totals is None:
+            self.legend.setText(f'<span style="color:{t.TEXT_FAINT}">Not in {base}</span>')
+            return
+        parts = []
+        for name, status in (('Regression', Status.FAILED), ('Fixed', Status.PASSED), ('Still failing', Status.SKIPPED)):
+            count = totals.get(name, 0)
+            text = qs.change_words(name, count)
+            parts.append(f'<span style="color:{t.status_color(status)}">{text}</span>' if count else text)
+        self.legend.setText(f'<span style="color:{t.TEXT_MUTED}">' + ' · '.join(parts) + '</span>')
+        self.legend.setToolTip('\n'.join(f'{name}: {totals.get(name, 0)}' for name in qs.CHANGES))
 
 
 # ---------------------------------------------------------------------------
@@ -521,16 +570,17 @@ class RunsDialog(QDialog):
 class ExportWorker(QThread):
     """Ecrit le classeur hors du fil UI ; il ne recoit aucun objet Qt."""
 
-    def __init__(self, destination, qualification, board, runs, labels, level, parent=None):
+    def __init__(self, destination, qualification, board, runs, labels, level, parent=None, comparison=None):
         super().__init__(parent)
         self.destination = destination
+        self.comparison = comparison
         self.args = (qualification, board, runs, labels, level)
         self.result = (False, 'Export did not complete.')
 
     def run(self):
         qualification, board, runs, labels, level = self.args
         try:
-            export_xlsx(self.destination, qualification, board, runs, labels, level)
+            export_xlsx(self.destination, qualification, board, runs, labels, level, self.comparison)
             self.result = (True, '')
         except ValueError as exc:
             self.result = (False, str(exc))
@@ -545,6 +595,7 @@ class QualificationPage(QWidget):
         self.store = store or qs.QualificationStore(history.racine.parent / 'qualifications')
         self.qualifications, self.trackers, self.boards = [], {}, {}
         self.current = None
+        self.compare_id = None
         self.export_worker = None
         self._dirty = True
         self._loading_note = False
@@ -601,6 +652,11 @@ class QualificationPage(QWidget):
             export_menu.addAction(label, lambda level=level: self.export(level))
         self.export_button.setMenu(export_menu)
         head.addWidget(self.export_button)
+        self.compare_button = QPushButton('Compare with…')
+        self.compare_button.setIcon(icons.icon('mdi.compare-horizontal', t.TEXT_MUTED))
+        self.compare_button.setToolTip('Show what changed since another qualification of this project')
+        self.compare_button.setMenu(QMenu(self.compare_button))
+        head.addWidget(self.compare_button)
         self.runs_button = QPushButton('Runs used…')
         self.runs_button.clicked.connect(self.edit_runs)
         head.addWidget(self.runs_button)
@@ -630,15 +686,18 @@ class QualificationPage(QWidget):
 
         bar = QHBoxLayout()
         self.filter_group = QButtonGroup(self)
-        self.filter_buttons = {}
-        for key, label in FILTERS:
-            button = QPushButton(label)
-            button.setCheckable(True)
-            button.setChecked(key == 'all')
-            button.clicked.connect(lambda _=False, key=key: self.proxy.set_filter(mode=key))
-            self.filter_group.addButton(button)
-            self.filter_buttons[key] = button
-            bar.addWidget(button)
+        self.filter_buttons, self.compare_buttons = {}, {}
+        for buttons, filters in ((self.filter_buttons, FILTERS), (self.compare_buttons, COMPARE_FILTERS)):
+            for key, label in filters:
+                button = QPushButton(label)
+                button.setCheckable(True)
+                button.setChecked(key == 'all' and buttons is self.filter_buttons)
+                button.clicked.connect(lambda _=False, key=key: self.proxy.set_filter(mode=key))
+                self.filter_group.addButton(button)
+                buttons[key] = button
+                bar.addWidget(button)
+        for button in self.compare_buttons.values():
+            button.hide()
         bar.addSpacing(t.SPACE_2)
         self.search = QLineEdit()
         self.search.setPlaceholderText('Search a group or a test…')
@@ -681,9 +740,9 @@ class QualificationPage(QWidget):
         self.empty.setAlignment(Qt.AlignCenter)
         self.empty.setStyleSheet(f'color:{t.TEXT_MUTED}; padding:40px;')
         column.addWidget(self.empty)
-        self.board_widgets = [self.title, self.export_button, self.runs_button, self.more_button, self.meta, self.view,
+        self.board_widgets = [self.title, self.export_button, self.compare_button, self.runs_button, self.more_button, self.meta, self.view,
                               self.missing_button, self.failed_button, self.search,
-                              *self.filter_buttons.values()]
+                              ]
         return panel
 
     def _build_detail(self):
@@ -753,19 +812,25 @@ class QualificationPage(QWidget):
         self._select_row(row)
 
     def _select_row(self, row):
+        previous = self.current.id if self.current else None
         self.current = self.qualifications[row] if 0 <= row < len(self.qualifications) else None
+        if self.current is None or self.current.id != previous:
+            self.compare_id = None
         self._show_board()
 
-    def _board(self, q):
-        """Recalcule seulement si un run est arrive ou si la collecte a change."""
-        entries = self.history.entries()
+    def _tracker(self, q, entries):
         tracker = self.trackers.get(q.id)
         if tracker is None or tracker.qualification is not q:
             old = tracker
             tracker = self.trackers[q.id] = qs.Tracker(q)
             if old is not None and old.qualification.readers == q.readers and old.qualification.excluded == q.excluded:
                 tracker.outcomes, tracker.used = old.outcomes, old.used
-        changed = tracker.update(entries)
+        return tracker, tracker.update(entries)
+
+    def _board(self, q):
+        """Recalcule seulement si un run est arrive ou si la collecte a change."""
+        entries = self.history.entries()
+        tracker, changed = self._tracker(q, entries)
         context = self.context()
         collected = (context.workspace is not None and workspace_key(context.workspace.path) == q.workspace
                      and bool(context.model._by_nodeid))
@@ -787,12 +852,22 @@ class QualificationPage(QWidget):
             widget.deleteLater()
         self._reader_widgets = []
         if q is None:
+            for button in (*self.filter_buttons.values(), *self.compare_buttons.values()):
+                button.hide()
             self.model.set_board(None, (), {})
             self.banner.hide()
             self._set_detail_enabled(False)
             return
         tracker, board, entries = self._board(q)
-        self.title.setText(q.name)
+        comparison = self._comparison(q, board, entries)
+        self.title.setText(q.name if comparison is None else f'{q.name}  vs  {comparison.base.name}')
+        self._fill_compare_menu(q, comparison)
+        for buttons, visible in ((self.filter_buttons, comparison is None), (self.compare_buttons, comparison is not None)):
+            for button in buttons.values():
+                button.setVisible(visible)
+        if (comparison is None) != (self.proxy.mode in dict(FILTERS)):
+            self.proxy.set_filter(mode='all')
+            (self.filter_buttons if comparison is None else self.compare_buttons)['all'].setChecked(True)
         runs = {reader: len(tracker.used[reader]) for reader in q.readers}
         state = 'runs added automatically' if q.open else f'closed {datetime.fromtimestamp(q.closed):%Y-%m-%d}'
         context = self.context()
@@ -810,33 +885,79 @@ class QualificationPage(QWidget):
             self.banner.setText('The YAML loaded in Run Tests differs from this qualification: '
                                 'new runs will not count until you load the same configuration.')
         self.banner.setVisible(board.from_history or (current_yaml is not None and current_yaml != q.yaml))
+        if comparison is not None:
+            removed = sum(comparison.removed.values())
+            others = [_name(r) for r in q.readers if r not in comparison.readers]
+            self.meta.setText(self.meta.text() + f' · compared with {comparison.base.name} on '
+                              f'{len(comparison.readers)} common reader' + ('s' if len(comparison.readers) != 1 else '')
+                              + (f' ({", ".join(others)} not in {comparison.base.name})' if others else '')
+                              + (f' · {removed} tests of {comparison.base.name} no longer collected' if removed else ''))
         labels = short_names(q.readers)
         per_row = min(len(q.readers), READERS_PER_ROW)
         for index, reader in enumerate(q.readers):
             summary = ReaderSummary(reader, labels[reader])
             summary.show_cell(board.totals[reader], runs[reader])
+            if comparison is not None:
+                summary.show_changes(qs.change_totals(board, reader) if reader in comparison.readers else None,
+                                     comparison.base.name)
             self.readers_row.addWidget(summary, index // per_row, index % per_row)
             self._reader_widgets.append(summary)
         for column in range(READERS_PER_ROW):
             self.readers_row.setColumnStretch(column, 1 if column < per_row else 0)
-        self.model.set_board(board, q.readers, q.notes, labels)
+        self.model.set_board(board, q.readers, q.notes, labels, comparison)
+        shown = self.model.readers
         header = self.view.header()
         # Le nom garde une largeur lisible meme avec beaucoup de lecteurs : en
         # Stretch, cinq colonnes de lecteurs le reduisaient a « sec… ».
         # C'est le commentaire, en dernier, qui prend la place restante.
         for column in range(self.model.columnCount()):
             header.setSectionResizeMode(column, QHeaderView.Interactive)
-        reader_width = 130 if len(q.readers) <= 4 else 110
+        reader_width = (130 if len(shown) <= 4 else 110) + (20 if comparison is not None else 0)
         header.resizeSection(0, 340)
         header.resizeSection(1, 56)
-        for column in range(2, 2 + len(q.readers)):
+        for column in range(2, 2 + len(shown)):
             header.resizeSection(column, reader_width)
-        header.resizeSection(2 + len(q.readers), 110)
+        header.resizeSection(2 + len(shown), 110)
         header.setStretchLastSection(True)
         header.setMinimumSectionSize(48)
         self.view.expandToDepth(0)
         self._fill_action_menus(board, q)
         self._show_detail(self.view.currentIndex())
+
+    # -- Comparaison ----------------------------------------------------------
+
+    def _comparison(self, q, board, entries):
+        base = next((item for item in self.qualifications if item.id == self.compare_id and item.id != q.id), None)
+        if base is None or base.workspace != q.workspace:
+            self.compare_id = None
+            return None
+        base_tracker, _ = self._tracker(base, entries)
+        comparison = qs.compare(board, base_tracker, q.readers)
+        if not comparison.readers:
+            self.compare_id = None
+            QMessageBox.information(self, 'Compare', f'{q.name} and {base.name} have no reader in common.')
+            return None
+        return comparison
+
+    def _fill_compare_menu(self, q, comparison):
+        menu = self.compare_button.menu()
+        menu.clear()
+        others = [item for item in self.qualifications if item.id != q.id and item.workspace == q.workspace]
+        for item in others:
+            state = 'in progress' if item.open else f'closed {datetime.fromtimestamp(item.closed):%Y-%m-%d}'
+            action = menu.addAction(f'{item.name} · {state}', lambda item=item: self.compare_with(item.id))
+            action.setCheckable(True)
+            action.setChecked(comparison is not None and comparison.base.id == item.id)
+        if comparison is not None:
+            menu.addSeparator()
+            menu.addAction('Stop comparing', lambda: self.compare_with(None))
+        self.compare_button.setEnabled(bool(others))
+        self.compare_button.setToolTip('' if others else 'Create another qualification of this project to compare')
+        self.compare_button.setText('Compare with…' if comparison is None else f'Comparing with {comparison.base.name}')
+
+    def compare_with(self, qualification_id):
+        self.compare_id = qualification_id
+        self._show_board()
 
     def _current_yaml(self):
         context = self.context()
@@ -893,9 +1014,19 @@ class QualificationPage(QWidget):
         self.detail_title.setText(node.name)
         self.detail_path.setText(node.path)
         labels = short_names(self.current.readers)
-        self.detail_table.setRowCount(len(self.current.readers))
+        comparison = self.model.comparison
+        readers = comparison.readers if comparison is not None else self.current.readers
+        self.detail_table.setColumnCount(4 if comparison is not None else 3)
+        self.detail_table.setHorizontalHeaderLabels(
+            ['Reader', 'Verdict', comparison.base.name, 'Change'] if comparison is not None
+            else ['Reader', 'Verdict', 'Last run'])
+        self.detail_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents
+                                                                  if comparison is not None else QHeaderView.Stretch)
+        if comparison is not None:
+            self.detail_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.detail_table.setRowCount(len(readers))
         unstable = []
-        for row, reader in enumerate(self.current.readers):
+        for row, reader in enumerate(readers):
             cell = node.cells[reader]
             name = QTableWidgetItem(labels[reader])
             name.setToolTip(_name(reader))
@@ -915,7 +1046,21 @@ class QualificationPage(QWidget):
                 text = f'{cell.run}/{cell.tests} tests run'
             last = QTableWidgetItem(text)
             last.setToolTip(tip or text)
-            for column, item in enumerate((name, verdict, last)):
+            items = [name, verdict, last]
+            if comparison is not None:
+                if node.leaf:
+                    base = node.base.get(reader)
+                    before = QTableWidgetItem(base.label if base else 'not run')
+                    label = node.changes.get(reader, '')
+                    state = qs.CHANGE_STATES.get(label, 'missing')
+                else:
+                    counts = node.change_counts.get(reader, {})
+                    before = QTableWidgetItem('')
+                    label, state = qs.change_label(counts, limit=1), qs.change_state(counts)
+                after = QTableWidgetItem(label or '—')
+                after.setForeground(QBrush(QColor(_state_color(state))))
+                items = [name, verdict, before, after]
+            for column, item in enumerate(items):
                 self.detail_table.setItem(row, column, item)
         height = self.detail_table.horizontalHeader().height() + sum(
             self.detail_table.rowHeight(r) for r in range(self.detail_table.rowCount())) + 4
@@ -1007,7 +1152,9 @@ class QualificationPage(QWidget):
         runs = {reader: tracker.runs(entries, reader) for reader in q.readers}
         # Copie des notes : la saisie peut continuer pendant l'ecriture.
         snapshot = qs.Qualification(**{**q.__dict__, 'notes': {k: dict(v) for k, v in q.notes.items()}})
-        worker = ExportWorker(Path(destination), snapshot, board, runs, short_names(q.readers), level, self)
+        comparison = self._comparison(q, board, entries) if self.compare_id else None
+        worker = ExportWorker(Path(destination), snapshot, board, runs, short_names(q.readers), level, self,
+                              comparison=comparison)
         self.export_worker = worker
         self.export_button.setEnabled(False)
         self.export_button.setText('Exporting…')

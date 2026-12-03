@@ -19,11 +19,12 @@ from openpyxl.utils import get_column_letter as letter
 from runner.domain.models import Kind
 from runner.domain.qualification_report import (COLORS, FIRST, GROUP_FILL, LEVELS, _base, _header, _row,
                                                 _text, _ticket, run_date, run_label)
-from runner.domain.qualification_store import BAD
+from runner.domain.qualification_store import BAD, CHANGE_STATES, CHANGES
 
 # Couleurs Excel des etats de la page (done, failed, partial, skipped, missing).
 STATES = {'done': COLORS['PASSED'], 'failed': COLORS['FAILED'], 'partial': COLORS['SKIPPED'],
-          'skipped': COLORS['SKIPPED'], 'missing': COLORS['Not run yet']}
+          'skipped': COLORS['SKIPPED'], 'missing': COLORS['Not run yet'],
+          'info': ('DBEAFE', '1D4ED8'), 'same': ('F1F5F9', '64748B')}
 DEFAULT_LEVEL = 'Tests'
 
 
@@ -169,7 +170,44 @@ def _runs(ws, q, runs, labels):
             _row(ws, [labels[reader], run_label(entry), run_date(entry), entry.summary])
 
 
-def export_xlsx(destination, qualification, board, runs, labels=None, level=DEFAULT_LEVEL):
+def _comparison(ws, q, board, labels, comparison):
+    """Une ligne par test qui a change, pour chaque lecteur commun."""
+    readers = comparison.readers
+    base = comparison.base.name
+    headers = ['Test'] + [labels[reader] for reader in readers] + ['Jira ticket', 'Comment']
+    widths = {'Test': 70, 'Jira ticket': 16, 'Comment': 50}
+    widths.update({labels[reader]: 30 for reader in readers})
+    _base(ws, f'{q.name} compared with {base}', f'Each cell: {base} → {q.name} · Regressions first · '
+          'Tests unchanged on every reader are left out', headers, widths)
+    ws.freeze_panes = 'B7'
+    rank = {name: i for i, name in enumerate(CHANGES)}
+    rows = []
+    for node in _walk(board.roots):
+        if node.kind is not Kind.TEST:
+            continue
+        changes = [node.changes.get(reader, '') for reader in readers]
+        if all(change in ('Same', '') for change in changes):
+            continue
+        rows.append((min(rank.get(change, len(rank)) for change in changes), node))
+    for _, node in sorted(rows, key=lambda item: item[0]):
+        note = q.note(node.key)
+        r = _row(ws, [node.path] + [None] * len(readers) + [None, note.get('comment', '')])
+        for c, reader in enumerate(readers, 2):
+            before, after = node.base.get(reader), node.cells[reader].verdict
+            change = node.changes.get(reader, '')
+            text = (f'{before.label if before else "not run"} → {after.label if after else "not run"}'
+                    + (f' · {change}' if change not in ('Same', '') else ''))
+            _text(ws.cell(r, c), text)
+            _state(ws.cell(r, c), CHANGE_STATES.get(change, 'missing'))
+        if note.get('jira'):
+            _jira(ws.cell(r, 2 + len(readers)), note['jira'])
+    for reader in readers:
+        removed = comparison.removed.get(reader, 0)
+        if removed:
+            _row(ws, [f'{removed} tests verified in {base} on {labels[reader]} are no longer collected'])
+
+
+def export_xlsx(destination, qualification, board, runs, labels=None, level=DEFAULT_LEVEL, comparison=None):
     """Ecrit le classeur puis le remplace d'un coup : un fichier ouvert reste intact."""
     destination = Path(destination)
     if destination.suffix.lower() != '.xlsx':
@@ -182,6 +220,8 @@ def export_xlsx(destination, qualification, board, runs, labels=None, level=DEFA
     overview.title = 'Overview'
     _overview(overview, qualification, board, labels, runs)
     _results(book.create_sheet('Results'), qualification, board, labels, level)
+    if comparison is not None:
+        _comparison(book.create_sheet('Comparison', 1), qualification, board, labels, comparison)
     _runs(book.create_sheet('Runs'), qualification, runs, labels)
     temporary = None
     try:

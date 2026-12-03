@@ -344,3 +344,100 @@ def history_nodeids(entries, workspace):
             found.update(dict.fromkeys(entry.nodeids))
             found.update(dict.fromkeys(entry.test_statuses))
     return list(found)
+
+
+# ---------------------------------------------------------------------------
+# Comparaison de deux versions
+# ---------------------------------------------------------------------------
+
+# Ordre d'importance : c'est aussi l'ordre d'affichage dans un groupe.
+CHANGES = ('Regression', 'Still failing', 'Fixed', 'New', 'Not rerun', 'Changed', 'Same')
+CHANGE_STATES = {'Regression': 'failed', 'Still failing': 'partial', 'Fixed': 'done', 'New': 'info',
+                 'Not rerun': 'missing', 'Changed': 'info', 'Same': 'same', '': 'missing'}
+
+
+def change(base, current):
+    """Ce qui a change pour un test entre deux versions."""
+    if base is None and current is None:
+        return ''
+    if base is None:
+        return 'New'
+    if current is None:
+        return 'Not rerun'
+    if base in BAD and current in BAD:
+        return 'Still failing'
+    if base in BAD:
+        return 'Fixed' if current is Status.PASSED else 'Changed'
+    if current in BAD:
+        return 'Regression'
+    return 'Same' if base == current else 'Changed'
+
+
+def change_words(name, count):
+    word = name.lower()
+    return f'{count} {word}s' if name == 'Regression' and count != 1 else f'{count} {word}'
+
+
+def change_label(counts, limit=2):
+    """Resume d'un groupe : les changements importants d'abord, au plus `limit`."""
+    parts = [change_words(name, counts[name]) for name in CHANGES[:-1] if counts.get(name)]
+    if not parts:
+        return 'same' if counts.get('Same') else ''
+    return ' · '.join(parts[:limit]) + (' +' if len(parts) > limit else '')
+
+
+def change_state(counts):
+    for name in CHANGES:
+        if counts.get(name):
+            return CHANGE_STATES[name]
+    return 'missing'
+
+
+@dataclass
+class Comparison:
+    base: Qualification
+    readers: tuple            # lecteurs communs aux deux versions
+    removed: dict             # reader -> tests verifies dans la base, absents de la collecte
+
+
+def compare(board, base_tracker, current_readers):
+    """Annote le tableau courant avec les changements par rapport a une version de base."""
+    readers = tuple(r for r in current_readers if r in base_tracker.qualification.readers)
+    collected = set()
+
+    def visit(node):
+        node.changes, node.base, node.change_counts = {}, {}, {}
+        for child in node.children:
+            visit(child)
+        if node.leaf:
+            collected.update(node.cases)
+            for reader in readers:
+                own = base_tracker.outcomes.get(reader, {})
+                values = [own[n].status for n in node.cases if n in own]
+                node.base[reader] = worst(values) if values else None
+                node.changes[reader] = change(node.base[reader], node.cells[reader].verdict)
+        else:
+            for reader in readers:
+                counts = Counter()
+                for child in node.children:
+                    if child.kind is Kind.TEST:
+                        counts[child.changes.get(reader, '')] += 1
+                    elif not child.leaf:
+                        counts.update(child.change_counts.get(reader, {}))
+                node.change_counts[reader] = counts
+
+    for root in board.roots:
+        visit(root)
+    removed = {reader: len({parameter_base(n) for n in base_tracker.outcomes.get(reader, {}) if n not in collected})
+               for reader in readers}
+    return Comparison(base_tracker.qualification, readers, removed)
+
+
+def change_totals(board, reader):
+    counts = Counter()
+    for root in board.roots:
+        if root.kind is Kind.TEST:
+            counts[root.changes.get(reader, '')] += 1
+        else:
+            counts.update(root.change_counts.get(reader, {}))
+    return counts
