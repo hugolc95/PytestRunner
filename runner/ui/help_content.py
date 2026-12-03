@@ -1024,6 +1024,36 @@ selected</b>. See <a href="topic:comparison">Comparison</a>.</p>
 """,
     ),
     HelpTopic(
+        "qualification", "History and reports", "Qualification",
+        "Follow a version on several readers, day after day, from the runs you already make.",
+        "qualification version coverage reader readers jira comment missing failed campaign",
+        """
+<p><a href="page:qualification">Qualification</a> follows one version, for
+example <i>FW 2.1</i>, on one or more readers. It runs nothing by itself and
+needs no report to build: every run archived on its readers, with its YAML,
+since its start date, counts automatically, group by group.</p>
+<p>Choose <b>New qualification</b>, give a name, check the readers and the date
+from which runs count. An earlier date reuses runs already made. Jira tickets
+and comments of the previous qualification of the project can be reused.</p>
+<p>At the top, each reader shows its coverage, a bar of passed, failed and
+skipped tests, and how many tests are still to run. The tree below has one
+column per reader: <i>done</i>, the number of failed tests, a percentage when
+a group is partly run, or <i>not run</i>. Expand a group down to its tests and
+parameters. The filters <b>Failed</b>, <b>Not run</b> and
+<b>Readers disagree</b> and the search keep only what matters.</p>
+<p>For each test, the latest run wins. Within one run, a repeated test keeps
+its worst verdict. A NOT RUN never replaces an earlier verdict.</p>
+<p>Select a row to see its verdict and recent history on each reader, and to
+type its Jira ticket and comment. They are saved as you type and shown in the
+tree. A ticket can also go on a whole group.</p>
+<p><b>Run missing</b> and <b>Rerun failed</b> pick a reader, check the tests in
+Run Tests and start a normal run; the qualification updates when it is archived.
+<b>Runs used…</b> lists the runs that count; uncheck one to leave it out, for
+example after a bench problem. Close a qualification when the version is done:
+later runs no longer change it.</p>
+""",
+    ),
+    HelpTopic(
         "comparison", "History and reports", "Comparison",
         "A verdict matrix across several historical runs.",
         "comparison compare matrix runs regression excel export verdict changed",
@@ -1420,11 +1450,12 @@ CONTEXT_TOPICS = {
     "yaml": "yaml-config",
     "history": "history",
     "comparison": "comparison",
+    "qualification": "qualification",
     "python": "python-env",
     "console": "console",
     "settings": "settings",
     "help": "welcome",
 }
 
-APP_PAGES = ("workspace", "profiles", "yaml", "history", "comparison",
+APP_PAGES = ("workspace", "profiles", "yaml", "history", "qualification", "comparison",
              "python", "console", "settings")

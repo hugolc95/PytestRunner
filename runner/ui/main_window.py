@@ -334,10 +334,13 @@ class MainWindow(QMainWindow):
             self.history_page = self._build_history_page()
             from runner.ui.comparison_page import ComparisonPage
             self.comparison_page = ComparisonPage(self.history, self)
+            from runner.ui.qualification_page import QualificationPage
+            self.qualification_page = QualificationPage(self.history, self)
             self.history_dashboard.compare_requested.connect(self._open_comparison)
             self.pages.addWidget(self.profiles_page)
             self.pages.addWidget(self.history_page)
             self.pages.addWidget(self.comparison_page)
+            self.pages.addWidget(self.qualification_page)
         else:
             # These pages belong to the application, not to each run. Rebuilding
             # History also recreated its result viewers on every new draft.
@@ -345,6 +348,7 @@ class MainWindow(QMainWindow):
             self.history_page = self._run_host.history_page
             self.history_dashboard = self._run_host.history_dashboard
             self.comparison_page = self._run_host.comparison_page
+            self.qualification_page = self._run_host.qualification_page
         self.python_page = self._build_python_page()
         self.yaml_page = self._build_yaml_page()
         self.pages.addWidget(self.python_page)
@@ -387,6 +391,7 @@ class MainWindow(QMainWindow):
             ("profiles", "Execution Profiles", "mdi.playlist-edit"),
             ("yaml", "YAML Configuration", "mdi.file-cog-outline"),
             ("history", "History", "mdi.history"),
+            ("qualification", "Qualification", "mdi.clipboard-check-outline"),
             ("comparison", "Comparison", "mdi.table-search"),
             ("python", "Python Environment", "mdi.language-python"),
             ("console", "Console", "mdi.console"),
@@ -468,6 +473,7 @@ class MainWindow(QMainWindow):
             "profiles": "Execution Profiles",
             "yaml": "YAML Configuration",
             "history": "History",
+            "qualification": "Qualification",
             "comparison": "Comparison",
             "python": "Python Environment",
             "settings": "Settings",
@@ -633,6 +639,7 @@ class MainWindow(QMainWindow):
             "profiles": self.profiles_page,
             "history": self.history_page,
             "comparison": self.comparison_page,
+            "qualification": self.qualification_page,
             "python": self.python_page,
             "yaml": self.yaml_page,
             "settings": getattr(self, "settings_page", self.workspace_page),
@@ -659,6 +666,8 @@ class MainWindow(QMainWindow):
             self.history_dashboard.refresh()
         elif page == "comparison":
             self.comparison_page.refresh()
+        elif page == "qualification":
+            self.qualification_page.refresh()
         elif page == "profiles":
             self._refresh_profiles_page()
         elif page == "python":
@@ -2202,6 +2211,7 @@ class MainWindow(QMainWindow):
                 ("workspace", "mdi.play-circle-outline"),
                 ("profiles", "mdi.playlist-edit"),
                 ("history", "mdi.history"),
+                ("qualification", "mdi.clipboard-check-outline"),
                 ("comparison", "mdi.table-search"),
                 ("python", "mdi.language-python"),
                 ("settings", "mdi.cog-outline"),

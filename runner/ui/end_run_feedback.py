@@ -191,6 +191,12 @@ def install() -> None:
 
         def archive_done(ok: bool, detail: str) -> None:
             self.history.reload()
+            # La page Qualification suit les runs sans action : elle se met a
+            # jour des que l'archive est ecrite, si elle est affichee.
+            host = getattr(self, '_run_host', None) or self
+            page = getattr(host, 'qualification_page', None)
+            if page is not None:
+                page.history_changed()
             workers.remove(worker)
             self._archive_worker = workers[-1] if workers else None
             self.history.pending_archives.discard(archive_id)

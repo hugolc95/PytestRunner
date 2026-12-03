@@ -132,21 +132,28 @@ class Outcome:
         return len(set(self.executions)) > 1
 
 
-def merge(runs):
-    """Dernier verdict par test entre les runs ; le pire a l'interieur d'un run."""
-    history = {}
-    for entry in sorted(runs, key=lambda entry: entry.timestamp):
-        for nodeid, (status, executions) in run_verdicts(entry).items():
-            history.setdefault(nodeid, []).append((entry, status, executions))
-    outcomes = {}
-    for nodeid, steps in history.items():
-        entry, status, executions = steps[-1]
+def apply_run(outcomes, entry, verdicts=None):
+    """Ajoute un run plus recent que ceux deja appliques ; le dernier verdict gagne.
+
+    Separe de merge : une qualification suivie en continu applique chaque
+    nouveau run sans recalculer tout son historique.
+    """
+    for nodeid, (status, executions) in (run_verdicts(entry) if verdicts is None else verdicts).items():
+        previous = outcomes.get(nodeid)
+        steps = (previous.history if previous else ()) + ((entry, status),)
         was = None
         if status is Status.SKIPPED:
-            earlier = [value for _, value, _ in steps[:-1] if value is not Status.SKIPPED]
+            earlier = [value for _, value in steps[:-1] if value is not Status.SKIPPED]
             was = earlier[-1] if earlier else None
-        outcomes[nodeid] = Outcome(status, entry, len(steps),
-                                   tuple((e, s) for e, s, _ in steps), executions, was)
+        outcomes[nodeid] = Outcome(status, entry, len(steps), steps, executions, was)
+    return outcomes
+
+
+def merge(runs):
+    """Dernier verdict par test entre les runs ; le pire a l'interieur d'un run."""
+    outcomes = {}
+    for entry in sorted(runs, key=lambda entry: entry.timestamp):
+        apply_run(outcomes, entry)
     return outcomes
 
 
