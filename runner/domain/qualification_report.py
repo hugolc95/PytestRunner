@@ -339,13 +339,17 @@ class GroupState:
     run: int
     failed: int
     partial: int = 0
+    errors: int = 0
 
     @property
     def label(self):
         if not self.run:
             return 'not run'
-        if self.failed:
-            return (f'{self.failed} failed' + ('' if self.run == self.tests else f' · {self.run}/{self.tests} run')
+        if self.failed or self.errors:
+            parts = ([f'{self.failed} failed'] if self.failed else [])
+            if self.errors:
+                parts.append(f'{self.errors} error' + ('s' if self.errors != 1 else ''))
+            return (' · '.join(parts) + ('' if self.run == self.tests else f' · {self.run}/{self.tests} run')
                     + (f' · {self.partial} partial' if self.partial else ''))
         if self.run == self.tests:
             return f'{self.partial} partial' if self.partial else 'done'
@@ -364,8 +368,9 @@ def reader_stats(nodeids, runs):
     rows = tree_rows(nodeids, {None: merge(runs)})
     tests = [row for row in rows if row.kind is Kind.TEST]
     groups = tuple(GroupState(name, len(members), sum(bool(row.outcomes(None)) for row in members),
-                              sum(row.verdict(None) in (Status.FAILED, Status.ERROR) for row in members),
-                              sum(0 < len(row.outcomes(None)) < len(row.cases) for row in members))
+                              sum(row.verdict(None) is Status.FAILED for row in members),
+                              sum(0 < len(row.outcomes(None)) < len(row.cases) for row in members),
+                              errors=sum(row.verdict(None) is Status.ERROR for row in members))
                    for name, members in group_members(rows).items())
     return ReaderStats(_cover(rows, None), Counter(category(row, None) for row in tests), groups)
 
@@ -758,9 +763,10 @@ def _summary(ws, info, rows, runs, nodeids, results, cols, positions, anchors, r
     end = max(results._current_row, FIRST)
     span = lambda name: f"'Results'!${letter(cols[name])}${FIRST}:${letter(cols[name])}${end}"
     caches, source_caches = {}, {}
-    metrics = [('Tests', len(tests), 'Parameterized cases are grouped under their test.')]
+    metrics = [('Functions', len(tests), 'Parameterized cases are grouped under their function.'),
+               ('Cases', next(iter(covers.values())).cases, 'Status totals below count individual cases.')]
     if len(readers) > 1:
-        metrics.append(('Tests with reader differences', sum(row.differs(readers) for row in tests),
+        metrics.append(('Functions with reader differences', sum(row.differs(readers) for row in tests),
                         'Same test, different verdict between readers.'))
     metrics += [('Rows with a Jira ticket', None, ''), ('Rows with a comment', None, '')]
     if retained:
@@ -775,38 +781,43 @@ def _summary(ws, info, rows, runs, nodeids, results, cols, positions, anchors, r
         ws.cell(r, 2).alignment = Alignment(horizontal='center', vertical='center')
     _row(ws, [])
     statuses = ('PASSED', 'FAILED', 'ERROR', 'SKIPPED', NOT_RUN_YET)
-    r = _row(ws, ['Reader', 'Coverage', 'Complete', 'Partial', *statuses])
+    r = _row(ws, ['Reader', 'Case coverage', 'Complete functions', 'Partial functions',
+                  'PASSED cases', 'FAILED cases', 'ERROR cases', 'SKIPPED cases', 'Not run cases'])
     _header(ws, r, 9)
+    ws.row_dimensions[r].height = 36
     for c, label in enumerate(statuses, 5):
         _paint(ws.cell(r, c), label)
     for col, width in (('D', 14), ('E', 12), ('F', 12), ('G', 12), ('H', 12), ('I', 14)):
         ws.column_dimensions[col].width = width
     for reader in readers:
-        counts = Counter(category(row, reader) for row in tests)
         cover = covers[reader]
+        counts = Counter(outcome.status.label for row in tests for outcome in row.outcomes(reader).values())
+        counts[NOT_RUN_YET] = cover.cases - cover.cases_run
         r = _row(ws, [reader or 'No reader', f'{cover.percent} %', cover.complete, cover.partial,
                       *(counts[label] for label in statuses)])
         ws.cell(r, 2).font = Font(name='Aptos', size=12, bold=True, color=BLUE)
         for c in range(2, 10):
             ws.cell(r, c).alignment = Alignment(horizontal='center', vertical='center')
     _row(ws, [])
-    per_reader = [(reader, label) for reader in readers for label in ('PASSED', 'FAILED / ERROR', NOT_RUN_YET)]
-    group_headers = ['Group', 'Tests'] + [label if len(readers) == 1 else f'{label} · {reader or "No reader"}'
+    per_reader = [(reader, label) for reader in readers for label in statuses]
+    group_headers = ['Group', 'Functions'] + [label if len(readers) == 1 else f'{label} · {reader or "No reader"}'
                                           for reader, label in per_reader]
-    _header(ws, _row(ws, group_headers), len(group_headers))
+    r = _row(ws, group_headers)
+    _header(ws, r, len(group_headers))
+    ws.row_dimensions[r].height = 72 if len(readers) > 1 else 30
     for group, members in group_members(rows).items():
         values = [group, len(members)]
         for reader, label in per_reader:
             found = Counter(category(row, reader) for row in members)
-            values.append(found['FAILED'] + found['ERROR'] if label == 'FAILED / ERROR' else found[label])
+            values.append(found[label])
         r = _row(ws, values)
         for c, (reader, label) in enumerate(per_reader, 3):
-            if label == 'FAILED / ERROR' and values[c - 1]:
-                ws.cell(r, c).font = Font(name='Aptos', bold=True, color=COLORS['FAILED'][1])
+            if label in ('FAILED', 'ERROR') and values[c - 1]:
+                ws.cell(r, c).font = Font(name='Aptos', bold=True, color=COLORS[label][1])
     failing = [row for row in tests if any(row.verdict(reader) in (Status.FAILED, Status.ERROR) for reader in readers)]
     if failing:
         _row(ws, [])
-        headers = (['Failed tests'] + ([] if len(readers) == 1 else [reader or 'No reader' for reader in readers])
+        headers = (['Failed / error functions'] + ([] if len(readers) == 1 else [reader or 'No reader' for reader in readers])
                    + (['Verdict'] if len(readers) == 1 else []) + ['Jira ticket', 'Comment'])
         _header(ws, _row(ws, headers), len(headers))
         jira, comment = letter(cols['Jira ticket']), letter(cols['Comment'])

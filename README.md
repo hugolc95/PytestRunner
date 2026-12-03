@@ -11,7 +11,7 @@ la comparaison entre groupes reste en fonctions de test et signale les tests
 partiels. Dans **Choose runs**, **Cases used** compte les cas réellement
 conservés de chaque run, sans double comptage entre runs.
 
-**Prepare failed / not run** prépare les échecs, erreurs et cas sans verdict
+**Prepare failed + error + not run** prépare les échecs, erreurs et cas sans verdict
 du reader inspecté. Un filtre permet de préparer les cas affichés ; les cases
 cochées explicitement restent prioritaires. Cette sélection n'altère ni les
 runs du rapport, ni les cases cochées dans l'onglet de run d'origine. Le bouton
@@ -23,6 +23,11 @@ Le choix du reader reste mémorisé après réouverture des onglets.
 Un reader sans résultat peut rester inclus dans le rapport pour rendre les
 exécutions manquantes visibles. L'arbre de résultats est un modèle virtuel,
 sans widget par test, et les calculs des gros historiques restent en arrière-plan.
+
+**FAILED** et **ERROR** ont des compteurs et des couleurs distincts dans les
+readers, les groupes et le résumé Excel. L'en-tête distingue explicitement
+les **cas** des **fonctions**. Les totaux de statut par reader, dans l'interface
+et dans Excel, comptent les cas ; la comparaison des groupes compte les fonctions.
 
 ## Qualifications volumineuses — v1.10.1
 

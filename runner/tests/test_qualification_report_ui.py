@@ -133,7 +133,7 @@ def test_each_reader_keeps_its_selection_and_shows_its_coverage(window, qtbot):
     assert cards['Reader A'].percent.text() == '100 %' and cards['Reader B'].percent.text() == '66 %'
     assert '2 runs' in cards['Reader A'].legend.text() and '1 failed' in cards['Reader B'].legend.text()
     assert [view.groups.horizontalHeaderItem(c).text() for c in range(view.groups.columnCount())] == [
-        'Group', 'Tests', 'Reader A', 'Reader B']
+        'Group', 'Functions', 'Reader A', 'Reader B']
     assert (view.groups.item(0, 2).text(), view.groups.item(0, 3).text()) == ('done', '1 failed · 2/3 run')
     # Point de depart sur A, puis passage a B et retour : la selection de A tient.
     view.tree.setCurrentItem(view.tree.topLevelItem(0))

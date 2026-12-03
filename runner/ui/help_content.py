@@ -586,6 +586,9 @@ A reader with no results can be included to show missing executions.</p>
 The status buttons count individual parameter cases. Filter failed, error,
 not run, passed or skipped cases, or search for a test. Common leading folders
 and class levels are omitted. Parent results summarize the displayed cases.</p>
+<p>FAILED and ERROR have separate counters and colours, including in the reader
+list and group comparison. Reader totals count cases; group totals count
+functions. The header shows both units explicitly.</p>
 <p>Use <b>Select displayed</b>, individual tree checkboxes and <b>Clear selection</b>
 to prepare an exact subset. These checkboxes affect re-running, not the report.
 Without an explicit selection, the prepare button targets failed, error and

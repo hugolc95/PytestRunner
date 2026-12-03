@@ -97,29 +97,30 @@ class ReaderCard(QFrame):
         self.setStyleSheet(f'QFrame#ReaderCard {{background:{t.BG_RAISED}; border:{border};'
                            f' border-radius:{t.RADIUS_LG}px;}}')
 
-    def show_stats(self, stats, runs, results=None):
-        cover, counts = stats.cover, stats.counts
-        if results is not None:
-            from collections import Counter
-            counts = Counter(result.status.label for result in results.values())
+    def show_stats(self, stats, runs, results):
+        from collections import Counter
+        cover = stats.cover
+        counts = Counter(result.status.label for result in results.values())
         dim = not self.include.isChecked()
         ink = t.TEXT_FAINT if dim else t.TEXT
         self.percent.setStyleSheet(f'font-size:{t.TEXT_LG}px; font-weight:600; color:{ink};')
         self.percent.setText(f'{cover.percent} %')
-        tests = max(1, cover.cases if results is not None else cover.tests)
-        passed, failed = counts['PASSED'], counts['FAILED'] + counts['ERROR']
+        tests = max(1, cover.cases)
+        passed, failed, errors = counts['PASSED'], counts['FAILED'], counts['ERROR']
         skipped = counts['SKIPPED']
         self.bar.set_parts(((passed / tests, t.status_color(Status.PASSED)),
                             (failed / tests, t.status_color(Status.FAILED)),
+                            (errors / tests, t.status_color(Status.ERROR)),
                             (skipped / tests, t.status_color(Status.SKIPPED))))
         colored = lambda value, status, text: (f'<span style="color:{t.status_color(status)}">{value} {text}</span>'
                                                if value else f'{value} {text}')
         parts = [colored(passed, Status.PASSED, 'passed'),
-                 colored(failed, Status.FAILED, 'failed / error' if counts['ERROR'] else 'failed')]
+                 colored(failed, Status.FAILED, 'failed'),
+                 colored(errors, Status.ERROR, 'error' if errors == 1 else 'errors')]
         if skipped:
             parts.append(colored(skipped, Status.SKIPPED, 'skipped'))
-        parts.append(f'{cover.cases - cover.cases_run if results is not None else counts[q.NOT_RUN_YET]} not run')
-        parts.append(f'{runs} runs')
+        parts.append(f'{cover.cases - cover.cases_run} not run')
+        parts.append(f'{cover.cases} cases · {runs} runs')
         self.legend.setText(f'<span style="color:{t.TEXT_MUTED if not dim else t.TEXT_FAINT}">'
                             + ' · '.join(parts) + '</span>')
         self.title.setStyleSheet(f'font-weight:600; color:{ink};')
@@ -599,8 +600,8 @@ class QualificationDialog(QDialog):
         self._display_reader = self.current
         self.result_model.set_analysis(analysis, clear_checks=changed_reader)
         cover = analysis.stats.cover
-        self.coverage_label.setText(f'Coverage {cover.percent} % · {cover.cases_run}/{cover.cases} cases executed'
-                                    f' · {cover.tests} tests · {len(self.selections[self.current])} checked runs')
+        self.coverage_label.setText(f'{cover.cases} cases · {cover.tests} functions · Coverage {cover.percent} %'
+                                    f' · {cover.cases_run} executed · {len(self.selections[self.current])} checked runs')
         counts = Counter(r.status for r in analysis.results.values())
         counts[Status.NOT_RUN] = cover.cases - cover.cases_run
         for key, label, status in (('all', 'All', None), ('failed', 'Failed', Status.FAILED),
@@ -665,7 +666,7 @@ class QualificationDialog(QDialog):
         elif self._result_filter != 'all':
             label = f'Prepare displayed ({len(ids)})'
         else:
-            label = f'Prepare failed / not run ({len(ids)})'
+            label = f'Prepare failed + error + not run ({len(ids)})'
         self.rerun_button.setText(label)
         self.rerun_button.setToolTip(f'Create a new draft for {_name(self.current)} with the archived YAML. '
                                     'No tests are started automatically.')
@@ -706,8 +707,9 @@ class QualificationDialog(QDialog):
         self.groups.clear()
         self.groups.setColumnCount(2 + len(readers))
         self.groups.setRowCount(len(groups))
-        self.groups.setHorizontalHeaderLabels(['Group', 'Tests'] + [_name(reader) for reader in readers])
-        self.groups.horizontalHeaderItem(1).setToolTip('Test functions; parameter cases are grouped here.')
+        self.groups.setHorizontalHeaderLabels(['Group', 'Functions'] + [_name(reader) for reader in readers])
+        self.groups.horizontalHeaderItem(1).setToolTip(
+            'Each function is counted once, with its worst parameter-case verdict.')
         palette = {'not run': t.TEXT_MUTED, 'done': t.status_color(Status.PASSED)}
         for row, name in enumerate(groups):
             group_item = QTableWidgetItem(name)
@@ -721,8 +723,9 @@ class QualificationDialog(QDialog):
                     tests = QTableWidgetItem(str(state.tests))
                     tests.setTextAlignment(Qt.AlignCenter)
                     self.groups.setItem(row, 1, tests)
-                color = (palette.get(state.label) or (t.status_color(Status.FAILED) if state.failed
-                                                      else t.status_color(Status.SKIPPED)))
+                color = (t.status_color(Status.ERROR) if state.errors else
+                         palette.get(state.label) or (t.status_color(Status.FAILED) if state.failed
+                                                       else t.status_color(Status.SKIPPED)))
                 item = QTableWidgetItem(state.label)
                 item.setTextAlignment(Qt.AlignCenter)
                 item.setForeground(QBrush(QColor(color)))

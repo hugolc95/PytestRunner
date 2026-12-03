@@ -161,7 +161,7 @@ def test_annotations_follow_any_row_on_update(tmp_path):
     summary = load_workbook(destination)['Summary']
     values = {row[0]: row[1:] for row in summary.iter_rows(min_row=q.FIRST, max_col=9, values_only=True) if row[0]}
     # Reader, Coverage, Complete, Partial, PASSED, FAILED, ERROR, SKIPPED, Not run yet
-    assert values['Reader A'] == ('80 %', 3, 0, 2, 1, 0, 0, 1)
+    assert values['Reader A'] == ('80 %', 3, 0, 3, 1, 0, 0, 1)
     # Liste des echecs : lien vers la ligne, ticket et commentaire repris de Results.
     failed = values['tests / test_apdu.py / TestSelect / test_aid']
     assert failed[1].startswith('=IF(')
@@ -237,7 +237,7 @@ def test_several_readers_get_one_verdict_column_each_and_their_differences(tmp_p
     assert info.readers == ('Reader A', 'Reader B') and info.included == {'Reader A': ('run-1',), 'Reader B': ('run-1',)}
     summary = {row[0]: row[1:] for row in load_workbook(destination)['Summary'].iter_rows(
         min_row=q.FIRST, max_col=9, values_only=True) if row[0]}
-    assert summary['Tests with reader differences'][0] == 2
+    assert summary['Functions with reader differences'][0] == 2
     assert summary['Reader A'][0] == '60 %' and summary['Reader B'][0] == '40 %'
 
 

@@ -17,6 +17,7 @@ from runner.domain.qualification_analysis import QualificationIndex
 from runner.tests.test_tree_result_history import window
 from runner.tests.test_qualification_report_ui import archive
 from runner.ui.qualification_dialog import QualificationDialog
+from runner.ui import tokens as t
 
 
 NODES = ['tests/crypto/test_hmac.py::TestCrypto::test_hmac[a]',
@@ -230,3 +231,51 @@ def test_plain_and_parameterized_occurrences_remain_selectable(qtbot, tmp_path):
     assert view.rerun_nodeids() == (nodes[0],)
     view.set_result_filter('passed')
     assert view.rerun_nodeids() == (nodes[1],)
+
+
+def test_error_and_failed_stay_separate_in_cards_groups_filters_and_case_counts(qtbot, tmp_path):
+    entry = RunEntry('run', 1763000000, str(tmp_path), reader='A',
+        test_statuses={NODES[0]: 'PASSED', NODES[1]: 'FAILED', NODES[3]: 'ERROR', NODES[4]: 'PASSED'})
+    view = QualificationDialog(None, entries=[entry], workspace=str(tmp_path), yaml='',
+                               nodeids=NODES, readers=['A'], checked=['A'])
+    qtbot.addWidget(view)
+    legend = view.cards['A'].legend.text()
+    assert '1 failed' in legend and '1 error' in legend
+    assert 'failed / error' not in legend
+    assert view.cards['A'].bar.parts[1] == (1 / 5, t.status_color(Status.FAILED))
+    assert view.cards['A'].bar.parts[2] == (1 / 5, t.status_color(Status.ERROR))
+    assert '5 cases · 3 functions' in view.coverage_label.text()
+    group = next(g for g in view.stats['A'].groups if 'crypto' in g.name)
+    assert group.failed == 1 and group.errors == 1
+    assert '1 failed' in group.label and '1 error' in group.label
+    row = next(r for r in range(view.groups.rowCount()) if 'crypto' in view.groups.item(r, 0).text())
+    assert view.groups.item(row, 2).foreground().color().name() == t.status_color(Status.ERROR)
+    assert set(view.rerun_nodeids()) == {NODES[1], NODES[2], NODES[3]}
+    assert 'error' in view.rerun_button.text()
+    view.set_result_filter('error')
+    assert view.rerun_nodeids() == (NODES[3],)
+    view.set_result_filter('failed')
+    assert view.rerun_nodeids() == (NODES[1],)
+
+
+def test_excel_reader_totals_count_cases_and_group_errors_have_their_own_column(tmp_path):
+    entry = RunEntry('run', 1763000000, str(tmp_path), reader='A',
+        test_statuses={NODES[0]: 'PASSED', NODES[1]: 'FAILED', NODES[3]: 'ERROR', NODES[4]: 'PASSED'})
+    path = tmp_path / 'report.xlsx'
+    q.write_report(path, workspace=str(tmp_path), yaml='', readers=['A'], version='1',
+                   nodeids=NODES, runs={'A': [entry]})
+    from openpyxl import load_workbook
+    book = load_workbook(path, data_only=True)
+    ws = book['Summary']
+    values = list(ws.iter_rows(values_only=True))
+    reader = next(row for row in values if row[0] == 'A')
+    assert reader[:9] == ('A', '80 %', 2, 1, 2, 1, 1, 0, 1)
+    assert next(row for row in values if row[0] == 'Functions')[1] == 3
+    assert next(row for row in values if row[0] == 'Cases')[1] == 5
+    headers = next(row for row in values if row[0] == 'Group')
+    assert headers[:7] == ('Group', 'Functions', 'PASSED', 'FAILED', 'ERROR', 'SKIPPED', q.NOT_RUN_YET)
+    group = next(row for row in values if row[0] == 'tests / crypto')
+    assert group[headers.index('FAILED')] == 1
+    assert group[headers.index('ERROR')] == 1
+    assert ws.cell(values.index(group) + 1, headers.index('ERROR') + 1).font.color.rgb == '00' + q.COLORS['ERROR'][1]
+    book.close()

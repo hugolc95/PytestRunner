@@ -96,8 +96,9 @@ class QualificationIndex:
         counts = Counter(test_status[i].label if i in test_status else q.NOT_RUN_YET
                          for i in range(len(self.cases)))
         groups = tuple(q.GroupState(name, len(members), sum(i in run_counts for i in members),
-                                    sum(test_status.get(i) in (Status.FAILED, Status.ERROR) for i in members),
-                                    sum(0 < run_counts[i] < len(self.cases[i]) for i in members))
+                                    sum(test_status.get(i) is Status.FAILED for i in members),
+                                    sum(0 < run_counts[i] < len(self.cases[i]) for i in members),
+                                    errors=sum(test_status.get(i) is Status.ERROR for i in members))
                        for name, members in self.groups.items())
         self._check()
         return Analysis(q.ReaderStats(cover, counts, groups),
