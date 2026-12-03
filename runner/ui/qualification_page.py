@@ -5,15 +5,17 @@ l'arbre groupes x lecteurs, filtrable ; a droite le detail de la ligne choisie,
 avec son ticket Jira et son commentaire. Les runs archives l'alimentent seuls ;
 les actions lancent un run classique sur ce qui manque ou a echoue.
 """
+from collections import Counter
 from datetime import datetime
 import time
 
-from PySide6.QtCore import QAbstractItemModel, QDate, QDateTime, QModelIndex, QRectF, QSortFilterProxyModel, Qt, QTime, QTimer
+from PySide6.QtCore import QAbstractItemModel, QModelIndex, QRectF, QSortFilterProxyModel, Qt, QTimer
 from PySide6.QtGui import QAction, QBrush, QColor, QFont, QPainter
-from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDateEdit, QDialog, QDialogButtonBox,
-                               QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
-                               QStyledItemDelegate, QToolButton, QTreeView, QTreeWidget, QTreeWidgetItem,
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
+                               QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton,
+                               QSplitter, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTreeView,
+                               QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from runner.domain import qualification_store as qs
@@ -22,6 +24,7 @@ from runner.domain.models import Kind, Status
 from runner.domain.qualification_report import fingerprint, run_date, run_label
 from runner.ui import icons, tokens as t
 
+READERS_PER_ROW = 5
 FILTERS = (('all', 'All'), ('failed', 'Failed'), ('missing', 'Not run'), ('disagree', 'Readers disagree'))
 STATE_COLORS = {'done': Status.PASSED, 'failed': Status.FAILED, 'partial': Status.SKIPPED,
                 'skipped': Status.SKIPPED, 'missing': None}
@@ -29,6 +32,35 @@ STATE_COLORS = {'done': Status.PASSED, 'failed': Status.FAILED, 'partial': Statu
 
 def _name(reader):
     return reader or 'No reader'
+
+
+def short_names(readers):
+    """Noms affiches : le prefixe commun (souvent le modele du lecteur) n'est montre qu'une fois.
+
+    « OnmikeyCardman 3x21 Reader 1 » ... « Reader 15 » tronquait toutes les
+    colonnes au meme endroit : on ne lisait plus que le prefixe.
+    """
+    names = [_name(reader) for reader in readers]
+    if len(names) < 2:
+        return dict(zip(readers, names))
+    words = [name.split(' ') for name in names]
+    common = 0
+    while all(len(w) > common + 1 for w in words) and len({w[common] for w in words}) == 1:
+        common += 1
+    # « Reader 1 » se lit mieux que « 1 » : un numero seul garde le mot qui le precede.
+    if common and all(len(w) == common + 1 and w[-1].isdigit() for w in words):
+        common -= 1
+    return {reader: ' '.join(w[common:]) for reader, w in zip(readers, words)}
+
+
+def run_groups(entries, workspace):
+    """Runs archives du projet, un par execution (tous lecteurs confondus), recents d'abord."""
+    key, groups = workspace_key(workspace), {}
+    for entry in entries:
+        if workspace_key(entry.workspace) == key:
+            groups.setdefault(entry.id, []).append(entry)
+    found = [(min(e.timestamp for e in members), members) for members in groups.values()]
+    return sorted(found, key=lambda item: item[0], reverse=True)
 
 
 def _state_color(state):
@@ -55,18 +87,19 @@ class BoardModel(QAbstractItemModel):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.board, self.readers, self.notes = None, (), {}
+        self.board, self.readers, self.notes, self.labels = None, (), {}, {}
 
-    def set_board(self, board, readers, notes):
+    def set_board(self, board, readers, notes, labels=None):
         self.beginResetModel()
         self.board, self.readers, self.notes = board, tuple(readers), notes
+        self.labels = labels or {reader: _name(reader) for reader in self.readers}
         self.endResetModel()
 
     def node(self, index):
         return index.internalPointer() if index.isValid() else None
 
     def columns(self):
-        return ['Name', 'Tests'] + [_name(r) for r in self.readers] + ['Jira', 'Comment']
+        return ['Name', 'Tests'] + [self.labels.get(r, _name(r)) for r in self.readers] + ['Jira', 'Comment']
 
     def columnCount(self, parent=QModelIndex()):
         return len(self.columns())
@@ -95,6 +128,8 @@ class BoardModel(QAbstractItemModel):
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
             return self.columns()[section]
+        if orientation == Qt.Horizontal and role == Qt.ToolTipRole and 2 <= section < 2 + len(self.readers):
+            return _name(self.readers[section - 2])
         return None
 
     def data(self, index, role=Qt.DisplayRole):
@@ -239,17 +274,19 @@ class CoverageBar(QWidget):
 class ReaderSummary(QFrame):
     """Un lecteur en une ligne : couverture, barre et echecs."""
 
-    def __init__(self, reader, parent=None):
+    def __init__(self, reader, label=None, parent=None):
         super().__init__(parent)
         self.setObjectName('QualificationReader')
+        self.setToolTip(_name(reader))
         self.setStyleSheet(f'QFrame#QualificationReader {{background:{t.BG_RAISED}; border:1px solid {t.BORDER};'
                            f' border-radius:{t.RADIUS_LG}px;}}')
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(4)
         top = QHBoxLayout()
-        title = QLabel(_name(reader))
+        title = QLabel(label or _name(reader))
         title.setStyleSheet('font-weight:600;')
+        title.setMinimumWidth(40)
         self.percent = QLabel()
         self.percent.setStyleSheet(f'font-size:{t.TEXT_LG + 5}px; font-weight:700;')
         top.addWidget(title)
@@ -272,16 +309,79 @@ class ReaderSummary(QFrame):
                             ((cell.run - cell.complete) / tests, t.blend(t.status_color(Status.SKIPPED), t.BG_INPUT, 0.45))))
         failed = (f'<span style="color:{t.status_color(Status.FAILED)}">{cell.failed} failed</span>'
                   if cell.failed else '0 failed')
-        self.legend.setText(f'<span style="color:{t.TEXT_MUTED}">{cell.run}/{cell.tests} tests run · {failed}'
-                            f' · {cell.tests - cell.run} not run · {runs} run{"s" if runs != 1 else ""}</span>')
+        # Legende courte : cinq lecteurs cote a cote la coupaient en fin de ligne.
+        self.legend.setText(f'<span style="color:{t.TEXT_MUTED}">{cell.run}/{cell.tests} run · {failed}</span>')
+        self.legend.setToolTip(f'{cell.run} of {cell.tests} tests run · {cell.failed} failed · '
+                               f'{cell.tests - cell.run} not run · {runs} run{"s" if runs != 1 else ""} used')
 
 
 # ---------------------------------------------------------------------------
 # Dialogues
 # ---------------------------------------------------------------------------
 
+class StartPicker(QWidget):
+    """Point de depart d'une qualification : le prochain run, ou un run archive precis.
+
+    Une date melangeait les runs du matin et ceux de l'apres-midi ; choisir le
+    premier run de la version est exact, et le calendrier n'est plus utile.
+    """
+
+    def __init__(self, groups, yaml, since=None, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.next = QRadioButton('From the next run')
+        self.archived = QRadioButton('From an archived run (this run and every newer one)')
+        layout.addWidget(self.next)
+        layout.addWidget(self.archived)
+        self.tree = QTreeWidget()
+        self.tree.setRootIsDecorated(False)
+        self.tree.setHeaderLabels(['Date', 'Run', 'Readers', 'Results', 'YAML'])
+        self.groups = groups
+        for timestamp, members in groups:
+            counts = Counter()
+            for entry in members:
+                counts.update({name: int(value) for name, value in entry.counts.items()})
+            results = ' · '.join(f'{counts[name]} {label}' for name, label in
+                                 (('PASSED', 'passed'), ('FAILED', 'failed'), ('ERROR', 'error'), ('SKIPPED', 'skipped'))
+                                 if counts[name])
+            same = any(qs.run_fingerprint(entry) == yaml for entry in members)
+            item = QTreeWidgetItem([datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d %H:%M'),
+                                    run_label(members[0]), str(len(members)), results or '—',
+                                    'Same' if same else 'Other YAML'])
+            item.setToolTip(2, '\n'.join(_name(entry.reader) for entry in members))
+            if not same:
+                item.setForeground(4, QBrush(QColor(t.status_color(Status.SKIPPED))))
+            self.tree.addTopLevelItem(item)
+        for column in range(5):
+            self.tree.resizeColumnToContents(column)
+        self.tree.setMinimumHeight(200)
+        layout.addWidget(self.tree, 1)
+        self.tree.itemSelectionChanged.connect(lambda: self.archived.setChecked(True))
+        if since is not None:
+            index = next((i for i, (timestamp, _) in enumerate(groups) if timestamp <= since + 1
+                          and timestamp >= since - 1), None)
+            if index is not None:
+                self.tree.setCurrentItem(self.tree.topLevelItem(index))
+            self.archived.setChecked(True)
+        else:
+            self.next.setChecked(True)
+        if not groups:
+            self.archived.setEnabled(False)
+            self.tree.setEnabled(False)
+
+    def since(self):
+        """Horodatage de depart, ou None si un run archive est demande sans selection."""
+        if self.next.isChecked():
+            return time.time()
+        item = self.tree.currentItem()
+        if item is None:
+            return None
+        return self.groups[self.tree.indexOfTopLevelItem(item)][0]
+
+
 class NewQualificationDialog(QDialog):
-    def __init__(self, parent, readers, previous=None):
+    def __init__(self, parent, readers, previous=None, groups=(), yaml='', labels=None):
         super().__init__(parent)
         self.setWindowTitle('New qualification')
         layout = QVBoxLayout(self)
@@ -291,7 +391,7 @@ class NewQualificationDialog(QDialog):
         self.name.setMaxLength(80)
         form.addRow('Name', self.name)
         self.readers = QListWidget()
-        self.readers.setMaximumHeight(140)
+        self.readers.setMaximumHeight(150)
         for reader in readers:
             item = QListWidgetItem(_name(reader))
             item.setData(Qt.UserRole, reader)
@@ -299,13 +399,14 @@ class NewQualificationDialog(QDialog):
             item.setCheckState(Qt.Checked)
             self.readers.addItem(item)
         form.addRow('Readers', self.readers)
-        self.since = QDateEdit(QDate.currentDate())
-        self.since.setCalendarPopup(True)
-        self.since.setDisplayFormat('yyyy-MM-dd')
-        form.addRow('Count runs from', self.since)
         layout.addLayout(form)
-        layout.addWidget(_muted('Every run archived from this date with the current YAML on these readers counts '
-                                'automatically. Pick an earlier date to reuse runs already made.', wrap=True))
+        title = QLabel('Start')
+        title.setStyleSheet('font-weight:600;')
+        layout.addWidget(title)
+        self.start = StartPicker(groups, yaml)
+        layout.addWidget(self.start, 1)
+        layout.addWidget(_muted('Runs with the current YAML on these readers count automatically from this point.',
+                                wrap=True))
         self.copy_notes = QCheckBox(f'Reuse Jira tickets and comments from {previous}' if previous else '')
         self.copy_notes.setChecked(bool(previous))
         self.copy_notes.setVisible(bool(previous))
@@ -319,24 +420,52 @@ class NewQualificationDialog(QDialog):
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.resize(460, 380)
+        self.resize(720, 620)
 
     def selected_readers(self):
         return tuple(self.readers.item(i).data(Qt.UserRole) for i in range(self.readers.count())
                      if self.readers.item(i).checkState() == Qt.Checked)
 
     def since_timestamp(self):
-        return QDateTime(self.since.date(), QTime(0, 0)).toSecsSinceEpoch()
+        return self.start.since()
 
     def _accept(self):
         if not self.name.text().strip():
             self.error.setText('Give the qualification a name, for example FW 2.1.')
         elif not self.selected_readers():
             self.error.setText('Choose at least one reader.')
+        elif self.since_timestamp() is None:
+            self.error.setText('Select the first run of this version in the list.')
         else:
             self.accept()
             return
         self.error.show()
+
+
+class StartDialog(QDialog):
+    """Deplace le point de depart d'une qualification existante."""
+
+    def __init__(self, parent, groups, yaml, since):
+        super().__init__(parent)
+        self.setWindowTitle('Change start')
+        self.resize(720, 480)
+        layout = QVBoxLayout(self)
+        self.start = StartPicker(groups, yaml, since)
+        layout.addWidget(self.start, 1)
+        self.error = QLabel('Select a run in the list.')
+        self.error.setStyleSheet(f'color:{t.status_color(Status.FAILED)};')
+        self.error.hide()
+        layout.addWidget(self.error)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _accept(self):
+        if self.start.since() is None:
+            self.error.show()
+            return
+        self.accept()
 
 
 class RunsDialog(QDialog):
@@ -407,7 +536,7 @@ class QualificationPage(QWidget):
         splitter.addWidget(self._build_board())
         splitter.addWidget(self._build_detail())
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([210, 900, 290])
+        splitter.setSizes([200, 880, 360])
         root.addWidget(splitter)
 
     # -- Construction ---------------------------------------------------------
@@ -440,10 +569,11 @@ class QualificationPage(QWidget):
         self.runs_button = QPushButton('Runs used…')
         self.runs_button.clicked.connect(self.edit_runs)
         head.addWidget(self.runs_button)
-        self.more_button = QToolButton()
-        self.more_button.setText('…')
-        self.more_button.setPopupMode(QToolButton.InstantPopup)
+        self.more_button = QPushButton()
+        self.more_button.setIcon(icons.icon('mdi.dots-horizontal', t.TEXT_MUTED))
+        self.more_button.setToolTip('More qualification actions')
         self.more_menu = QMenu(self.more_button)
+        self.start_action = self.more_menu.addAction('Change start…', self.change_start)
         self.close_action = self.more_menu.addAction('Close qualification', self.toggle_closed)
         self.delete_action = self.more_menu.addAction('Delete qualification', self.delete_qualification)
         self.more_button.setMenu(self.more_menu)
@@ -456,7 +586,7 @@ class QualificationPage(QWidget):
         self.banner.setStyleSheet(f'color:{t.status_color(Status.SKIPPED)};')
         self.banner.hide()
         column.addWidget(self.banner)
-        self.readers_row = QHBoxLayout()
+        self.readers_row = QGridLayout()
         self.readers_row.setSpacing(t.SPACE_2)
         self._reader_widgets = []
         column.addLayout(self.readers_row)
@@ -529,11 +659,21 @@ class QualificationPage(QWidget):
         column.addWidget(self.detail_title)
         self.detail_path = _muted('', wrap=True)
         column.addWidget(self.detail_path)
-        self.detail_body = QLabel()
-        self.detail_body.setTextFormat(Qt.RichText)
-        self.detail_body.setWordWrap(True)
-        self.detail_body.setAlignment(Qt.AlignTop)
-        column.addWidget(self.detail_body)
+        # Un tableau par lecteur : des noms longs dans du texte libre se
+        # coupaient a chaque mot et le verdict se perdait au milieu.
+        self.detail_table = QTableWidget(0, 3)
+        self.detail_table.setHorizontalHeaderLabels(['Reader', 'Verdict', 'Last run'])
+        self.detail_table.verticalHeader().setVisible(False)
+        self.detail_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.detail_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.detail_table.setWordWrap(False)
+        header = self.detail_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.Stretch)
+        column.addWidget(self.detail_table)
+        self.detail_note = _muted('', wrap=True)
+        column.addWidget(self.detail_note)
         column.addWidget(_muted('Jira ticket'))
         self.jira = QLineEdit()
         self.jira.setPlaceholderText('CARD-1423 or a Jira link')
@@ -622,8 +762,8 @@ class QualificationPage(QWidget):
         project = (context.workspace.path if context.workspace is not None
                    and workspace_key(context.workspace.path) == q.workspace else q.workspace)
         total = sum(runs.values())
-        self.meta.setText(f'{project} · YAML {q.yaml or "none"} · since '
-                          f'{datetime.fromtimestamp(q.since):%Y-%m-%d} · {total} run{"s" if total != 1 else ""} · {state}')
+        self.meta.setText(f'{project} · YAML {q.yaml or "none"} · from '
+                          f'{datetime.fromtimestamp(q.since):%Y-%m-%d %H:%M} · {total} run{"s" if total != 1 else ""} · {state}')
         self.close_action.setText('Reopen qualification' if not q.open else 'Close qualification')
         current_yaml = self._current_yaml()
         if board.from_history:
@@ -633,18 +773,30 @@ class QualificationPage(QWidget):
             self.banner.setText('The YAML loaded in Run Tests differs from this qualification: '
                                 'new runs will not count until you load the same configuration.')
         self.banner.setVisible(board.from_history or (current_yaml is not None and current_yaml != q.yaml))
-        for reader in q.readers:
-            summary = ReaderSummary(reader)
+        labels = short_names(q.readers)
+        per_row = min(len(q.readers), READERS_PER_ROW)
+        for index, reader in enumerate(q.readers):
+            summary = ReaderSummary(reader, labels[reader])
             summary.show_cell(board.totals[reader], runs[reader])
-            self.readers_row.addWidget(summary, 1)
+            self.readers_row.addWidget(summary, index // per_row, index % per_row)
             self._reader_widgets.append(summary)
-        self.model.set_board(board, q.readers, q.notes)
+        for column in range(READERS_PER_ROW):
+            self.readers_row.setColumnStretch(column, 1 if column < per_row else 0)
+        self.model.set_board(board, q.readers, q.notes, labels)
         header = self.view.header()
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
-        for column in range(1, self.model.columnCount()):
+        # Le nom garde une largeur lisible meme avec beaucoup de lecteurs : en
+        # Stretch, cinq colonnes de lecteurs le reduisaient a « sec… ».
+        # C'est le commentaire, en dernier, qui prend la place restante.
+        for column in range(self.model.columnCount()):
             header.setSectionResizeMode(column, QHeaderView.Interactive)
-            header.resizeSection(column, 70 if column == 1 else 140 if column < 2 + len(q.readers) else 120)
-        header.setStretchLastSection(False)
+        reader_width = 130 if len(q.readers) <= 4 else 110
+        header.resizeSection(0, 340)
+        header.resizeSection(1, 56)
+        for column in range(2, 2 + len(q.readers)):
+            header.resizeSection(column, reader_width)
+        header.resizeSection(2 + len(q.readers), 110)
+        header.setStretchLastSection(True)
+        header.setMinimumSectionSize(48)
         self.view.expandToDepth(0)
         self._fill_action_menus(board, q)
         self._show_detail(self.view.currentIndex())
@@ -668,6 +820,7 @@ class QualificationPage(QWidget):
                 nodeids = collect(reader)
                 total += len(nodeids)
                 action = menu.addAction(f'{_name(reader)} · {len(nodeids)} tests')
+                action.setData(reader)
                 action.setEnabled(bool(nodeids) and q.open)
                 action.triggered.connect(lambda _=False, r=reader, ids=nodeids, v=verb: self.run_on(r, ids, v))
             button.setMenu(menu)
@@ -693,7 +846,8 @@ class QualificationPage(QWidget):
         if node is None or self.current is None:
             self.detail_title.setText('Select a row')
             self.detail_path.setText('')
-            self.detail_body.setText('')
+            self.detail_table.setRowCount(0)
+            self.detail_note.setText('')
             self.jira.clear()
             self.comment.clear()
             self._set_detail_enabled(False)
@@ -701,22 +855,35 @@ class QualificationPage(QWidget):
             return
         self.detail_title.setText(node.name)
         self.detail_path.setText(node.path)
-        lines = []
-        for reader in self.current.readers:
+        labels = short_names(self.current.readers)
+        self.detail_table.setRowCount(len(self.current.readers))
+        unstable = []
+        for row, reader in enumerate(self.current.readers):
             cell = node.cells[reader]
-            color = _state_color(cell.state)
-            lines.append(f'<b>{_name(reader)}</b> · <span style="color:{color}">{cell.label(node.leaf)}</span>')
+            name = QTableWidgetItem(labels[reader])
+            name.setToolTip(_name(reader))
+            verdict = QTableWidgetItem(cell.label(node.leaf))
+            verdict.setForeground(QBrush(QColor(_state_color(cell.state))))
             own = node.history.get(reader, {})
-            if node.leaf and len(node.cases) == 1 and own:
-                outcome = next(iter(own.values()))
-                steps = ' → '.join(f'{run_date(e)} {s.label} ({run_label(e)})' for e, s in outcome.history[-4:])
-                lines.append(f'<span style="color:{t.TEXT_MUTED}">{steps}</span>')
-                if outcome.unstable:
-                    lines.append(f'<span style="color:{t.status_color(Status.SKIPPED)}">Unstable in its latest run</span>')
+            latest = max(own.values(), key=lambda outcome: outcome.entry.timestamp, default=None)
+            text, tip = '', ''
+            if node.leaf and latest is not None:
+                tries = max(outcome.tries for outcome in own.values())
+                text = f'{run_label(latest.entry)} · {run_date(latest.entry)}' + (f' · {tries} tries' if tries > 1 else '')
+                if len(node.cases) == 1:
+                    tip = ' → '.join(f'{run_date(e)} {s.label} ({run_label(e)})' for e, s in latest.history)
+                if any(outcome.unstable for outcome in own.values()):
+                    unstable.append(labels[reader])
             elif not node.leaf:
-                lines.append(f'<span style="color:{t.TEXT_MUTED}">{cell.run}/{cell.tests} tests run · '
-                             f'{cell.failed} failed</span>')
-        self.detail_body.setText('<br>'.join(lines))
+                text = f'{cell.run}/{cell.tests} tests run'
+            last = QTableWidgetItem(text)
+            last.setToolTip(tip or text)
+            for column, item in enumerate((name, verdict, last)):
+                self.detail_table.setItem(row, column, item)
+        height = self.detail_table.horizontalHeader().height() + sum(
+            self.detail_table.rowHeight(r) for r in range(self.detail_table.rowCount())) + 4
+        self.detail_table.setFixedHeight(min(height, 320))
+        self.detail_note.setText(('Unstable in its latest run on ' + ', '.join(unstable)) if unstable else '')
         note = self.current.note(node.key)
         self.jira.setText(note.get('jira', ''))
         self.comment.setPlainText(note.get('comment', ''))
@@ -763,7 +930,8 @@ class QualificationPage(QWidget):
                                      + [e.reader for e in entries if workspace_key(e.workspace) == key])) or ['']
         previous = self.store.for_workspace(context.workspace.path)
         latest = max(previous, key=lambda q: q.created).name if previous else None
-        dialog = NewQualificationDialog(self, readers, latest)
+        dialog = NewQualificationDialog(self, readers, latest, run_groups(entries, context.workspace.path),
+                                        self._current_yaml() or '')
         try:
             if dialog.exec() != QDialog.Accepted:
                 return
@@ -789,6 +957,24 @@ class QualificationPage(QWidget):
             if dialog.exec() != QDialog.Accepted:
                 return
             q.excluded = dialog.excluded()
+        finally:
+            dialog.deleteLater()
+        self.store.save(q)
+        self.trackers.pop(q.id, None)
+        self.boards.pop(q.id, None)
+        self._show_board()
+
+    def change_start(self):
+        q = self.current
+        if q is None:
+            return
+        context = self.context()
+        project = context.workspace.path if context.workspace is not None else q.workspace
+        dialog = StartDialog(self, run_groups(self.history.entries(), project), q.yaml, q.since)
+        try:
+            if dialog.exec() != QDialog.Accepted:
+                return
+            q.since = dialog.start.since()
         finally:
             dialog.deleteLater()
         self.store.save(q)

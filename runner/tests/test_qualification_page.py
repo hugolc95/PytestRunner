@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QDialog, QMessageBox
 from runner.domain.history import RunEntry
 from runner.domain.models import Reader
 from runner.tests.test_tree_result_history import window, NODES
-from runner.ui.qualification_page import NewQualificationDialog, QualificationPage, RunsDialog
+from runner.ui.qualification_page import NewQualificationDialog, QualificationPage, RunsDialog, StartDialog, short_names
 
 T0 = 1_763_000_000
 
@@ -85,7 +85,8 @@ def test_notes_are_saved_as_you_type_and_shown_in_the_tree(window, qtbot):
     page.view.expandAll()
     pin = page.proxy.index(1, 0, page.proxy.index(0, 0))
     page.view.setCurrentIndex(pin)
-    assert page.detail_title.text() == 'test_pin' and 'FAILED' in page.detail_body.text()
+    assert page.detail_title.text() == 'test_pin' and page.detail_table.item(0, 1).text() == 'FAILED'
+    assert page.detail_table.item(0, 2).text().startswith('a1 · ')
     qtbot.keyClicks(page.jira, 'CARD-7')
     page.comment.setPlainText('Bench timing')
     qtbot.waitUntil(lambda: page.saved.text() == 'Saved', timeout=5000)
@@ -120,7 +121,10 @@ def test_new_qualification_dialog_and_excluded_runs(window, qtbot, monkeypatch):
     window._show_page('qualification')
     def accept(self):
         self.name.setText('FW 3.0')
-        self.since.setDate(self.since.date().addYears(-5))
+        # Point de depart : le plus ancien run archive, pas une date.
+        assert self.start.next.isChecked() and self.start.tree.topLevelItemCount() == 2
+        self.start.tree.setCurrentItem(self.start.tree.topLevelItem(1))
+        assert self.start.archived.isChecked() and self.start.since() == T0 + 10
         return QDialog.Accepted
     monkeypatch.setattr(NewQualificationDialog, 'exec', accept)
     page.new_qualification()
@@ -133,3 +137,24 @@ def test_new_qualification_dialog_and_excluded_runs(window, qtbot, monkeypatch):
     monkeypatch.setattr(RunsDialog, 'exec', exclude_latest)
     page.edit_runs()
     assert rows(page)[1][2] == 'FAILED' and len(page.current.excluded) == 1
+
+
+def test_long_reader_names_show_once_and_start_can_move_to_a_run(window, qtbot, monkeypatch):
+    names = [f'OnmikeyCardman 3x21 Reader {i}' for i in (1, 0, 15)]
+    assert short_names(names) == {names[0]: 'Reader 1', names[1]: 'Reader 0', names[2]: 'Reader 15'}
+    assert short_names(['Reader A']) == {'Reader A': 'Reader A'}
+    archive(window, 'old', 10, {NODES[0]: 'PASSED'}, reader=names[0])
+    archive(window, 'new', 20, {NODES[1]: 'PASSED'}, reader=names[0])
+    page, q = create(window, readers=tuple(names))
+    assert page.model.headerData(2, Qt.Horizontal) == 'Reader 1'
+    assert page.model.headerData(2, Qt.Horizontal, Qt.ToolTipRole) == names[0]
+    page.view.setCurrentIndex(page.proxy.index(0, 0))
+    assert [page.detail_table.item(r, 0).text() for r in range(3)] == ['Reader 1', 'Reader 0', 'Reader 15']
+    assert page.detail_table.item(0, 1).text() == '66 %'
+    # Deplacer le depart sur le run le plus recent ecarte l'ancien.
+    def newest(self):
+        self.start.tree.setCurrentItem(self.start.tree.topLevelItem(0))
+        return QDialog.Accepted
+    monkeypatch.setattr(StartDialog, 'exec', newest)
+    page.change_start()
+    assert page.current.since == T0 + 20 and page._reader_widgets[0].percent.text() == '33 %'
