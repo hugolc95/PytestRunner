@@ -220,3 +220,13 @@ def test_compare_two_versions_on_common_readers(window, qtbot, tmp_path, monkeyp
     assert lines[0][:2] == ('test_card.py / test_read', 'PASSED → FAILED · Regression')
     page.compare_with(None)
     assert page.title.text() == 'V2' and page.filter_buttons['all'].isChecked()
+
+
+def test_detail_says_what_a_recent_skip_hides(window, qtbot):
+    archive(window, 'a1', 10, {NODES[0]: 'PASSED'})
+    archive(window, 'a2', 20, {NODES[0]: 'SKIPPED'})
+    page, q = create(window, readers=('Reader A',))
+    page.view.expandAll()
+    page.view.setCurrentIndex(page.proxy.index(0, 0, page.proxy.index(0, 0)))
+    assert page.detail_table.item(0, 1).text() == 'SKIPPED'
+    assert page.detail_note.text() == 'Skipped now: Reader A was PASSED before'

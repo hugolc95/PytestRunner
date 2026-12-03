@@ -22,10 +22,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDial
 
 from runner.domain import qualification_store as qs
 from runner.domain.qualification_export import DEFAULT_LEVEL, export_xlsx, import_notes
-from runner.domain.qualification_report import LEVELS
+from runner.domain.qualification_export import LEVELS
 from runner.domain.disabled_tests import workspace_key
 from runner.domain.models import Kind, Status
-from runner.domain.qualification_report import fingerprint, run_date, run_label
+from runner.domain.qualification_store import fingerprint, run_date, run_label
 from runner.ui import icons, tokens as t
 
 READERS_PER_ROW = 5
@@ -1025,7 +1025,7 @@ class QualificationPage(QWidget):
         if comparison is not None:
             self.detail_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.detail_table.setRowCount(len(readers))
-        unstable = []
+        unstable, earlier = [], []
         for row, reader in enumerate(readers):
             cell = node.cells[reader]
             name = QTableWidgetItem(labels[reader])
@@ -1042,6 +1042,10 @@ class QualificationPage(QWidget):
                     tip = ' → '.join(f'{run_date(e)} {s.label} ({run_label(e)})' for e, s in latest.history)
                 if any(outcome.unstable for outcome in own.values()):
                     unstable.append(labels[reader])
+                # Un SKIPPED recent reste le verdict, mais on dit ce qu'il cache.
+                was = sorted({outcome.was.label for outcome in own.values() if outcome.was})
+                if was:
+                    earlier.append(f'{labels[reader]} was {" / ".join(was)} before')
             elif not node.leaf:
                 text = f'{cell.run}/{cell.tests} tests run'
             last = QTableWidgetItem(text)
@@ -1065,7 +1069,9 @@ class QualificationPage(QWidget):
         height = self.detail_table.horizontalHeader().height() + sum(
             self.detail_table.rowHeight(r) for r in range(self.detail_table.rowCount())) + 4
         self.detail_table.setFixedHeight(min(height, 320))
-        self.detail_note.setText(('Unstable in its latest run on ' + ', '.join(unstable)) if unstable else '')
+        notes = (['Unstable in its latest run on ' + ', '.join(unstable)] if unstable else []) + (
+            ['Skipped now: ' + '; '.join(earlier)] if earlier else [])
+        self.detail_note.setText('\n'.join(notes))
         note = self.current.note(node.key)
         self.jira.setText(note.get('jira', ''))
         self.comment.setPlainText(note.get('comment', ''))

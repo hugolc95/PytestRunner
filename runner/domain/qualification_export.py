@@ -7,19 +7,112 @@ Overview reprend la vue de la page ; Results l'arbre, au niveau de detail
 choisi ; Runs la liste des runs pris en compte.
 """
 from datetime import datetime
+from importlib.resources import files
+from io import BytesIO
 import os
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.comments import Comment
+from openpyxl.drawing.image import Image
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter as letter
 
 from runner.domain.models import Kind
-from runner.domain.qualification_report import (COLORS, FIRST, GROUP_FILL, LEVELS, _base, _header, _row,
-                                                _text, _ticket, run_date, run_label)
-from runner.domain.qualification_store import BAD, CHANGE_STATES, CHANGES
+from runner.domain.qualification_store import BAD, CHANGE_STATES, CHANGES, run_date, run_label
+from runner.domain.xlsx_brand import BLUE, RED
+
+HEADER, FIRST = 6, 7
+LEVELS = ('Groups', 'Sub-groups', 'Files', 'Tests', 'Parameters')
+COLORS = {'PASSED': ('DCFCE7', '166534'), 'FAILED': ('FEE2E2', 'B91C1C'),
+          'ERROR': ('EDE9FE', '6D28D9'), 'SKIPPED': ('FEF3C7', '92400E'),
+          'NOT RUN': ('DBEAFE', '1D4ED8'), 'Not run yet': ('E2E8F0', '475569')}
+FONT = Font(name='Aptos', size=11, color='182333')
+WRAP = Alignment(vertical='center', wrap_text=True)
+GROUP_FILL = 'EAF0FA'
+
+
+def _text(cell, value):
+    # Un nom de test ou un commentaire n'est jamais une formule executee.
+    value = str(value)
+    if len(value) > 32767:
+        value = value[:32760] + '…'
+    cell.value = value
+    cell.data_type = 's'
+
+
+def _row(ws, values):
+    # max_row parcourt toutes les cellules : le recalculer a chaque ligne
+    # rendait un rapport de 30000 tests quadratique.
+    r = ws._current_row + 1
+    ws.append([None] * len(values))
+    for c, value in enumerate(values, 1):
+        cell = ws.cell(r, c)
+        if isinstance(value, str):
+            _text(cell, value)
+        else:
+            cell.value = value
+        cell.font, cell.alignment = FONT, WRAP
+    return r
+
+
+def _base(ws, title, subtitle, headers, widths):
+    ws.sheet_view.showGridLines = False
+    ws.sheet_view.zoomScale = 85
+    ws.sheet_properties.tabColor = BLUE
+    for r, height in ((1, 40), (2, 25), (3, 25), (4, 3), (5, 10), (6, 30)):
+        ws.row_dimensions[r].height = height
+    last = max(3, len(headers))
+    for r in (1, 2, 3, 4):
+        ws.merge_cells(start_row=r, start_column=2 if r == 1 else 1, end_row=r, end_column=last)
+    _text(ws['B1'], title)
+    ws['B1'].font = Font(name='Aptos', size=18, bold=True, color=BLUE)
+    _text(ws['A2'], subtitle)
+    ws['A2'].font = Font(name='Aptos', size=10, color='667387')
+    for cell in ws[4][:last]:
+        cell.fill = PatternFill('solid', fgColor=RED)
+    logo = Image(BytesIO(files('runner.report_assets').joinpath('in-groupe.png').read_bytes()))
+    logo.width, logo.height = 70, 42
+    ws.add_image(logo, 'A1')
+    for i, header in enumerate(headers, 1):
+        cell = ws.cell(HEADER, i)
+        _text(cell, header)
+        cell.font = Font(name='Aptos', size=11, bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor=BLUE)
+        cell.alignment = WRAP
+        ws.column_dimensions[letter(i)].width = widths.get(header, 18)
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.orientation = 'landscape'
+    ws.page_setup.paperSize = ws.PAPERSIZE_A3
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.print_title_rows = '1:6'
+    ws.oddFooter.center.text = 'IN Groupe · Pytest Runner'
+    ws.oddFooter.right.text = '&P / &N'
+
+
+def _ticket(cell):
+    """Une URL Jira collee garde son lien et affiche seulement la cle."""
+    value = cell.value
+    if isinstance(value, str) and value.startswith(('https://', 'http://')):
+        cell.hyperlink = value
+        match = re.search(r'/browse/([A-Za-z][A-Za-z0-9_]*-\d+)(?:[/?#]|$)', value)
+        if match:
+            _text(cell, match[1])
+        cell.font = Font(name='Aptos', size=11, color=BLUE, underline='single')
+    elif cell.hyperlink:
+        match = re.search(r'/browse/([^/?#]+)', cell.hyperlink.target or '')
+        if not match or match[1] != value:
+            cell.hyperlink = None
+
+
+def _header(ws, r, count):
+    for c in range(1, count + 1):
+        ws.cell(r, c).font = Font(name='Aptos', bold=True, color='FFFFFF')
+        ws.cell(r, c).fill = PatternFill('solid', fgColor=BLUE)
+        ws.cell(r, c).alignment = WRAP
+
 
 # Couleurs Excel des etats de la page (done, failed, partial, skipped, missing).
 STATES = {'done': COLORS['PASSED'], 'failed': COLORS['FAILED'], 'partial': COLORS['SKIPPED'],

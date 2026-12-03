@@ -12,10 +12,6 @@ from runner.domain.tree_results import TreeResultsStore
 from runner.ui import icons, tokens as t
 
 
-# Le rapport relit l'historique : aucun run supplementaire n'est necessaire.
-QUALIFICATION_TIP = 'Latest verdict of every test from archived runs of this YAML on one reader'
-
-
 class TreeResultsController(QObject):
     def __init__(self, window):
         super().__init__(window)
@@ -28,12 +24,6 @@ class TreeResultsController(QObject):
         self.export_action = QAction('Export all tree results to Excel…', window)
         self.export_action.setToolTip('All collected tests and readers, with retained results, differences and provenance')
         self.export_action.triggered.connect(lambda: self.exporter.export(window))
-        self.qualification_action = QAction('Qualification report…', window)
-        self.qualification_action.setToolTip(QUALIFICATION_TIP)
-        self.qualification_action.triggered.connect(lambda: self.exporter.qualification(window))
-        self.update_qualification_action = QAction('Update qualification report…', window)
-        self.update_qualification_action.setToolTip('Add newer runs to a report; Jira tickets and comments are kept')
-        self.update_qualification_action.triggered.connect(lambda: self.exporter.update_qualification(window))
         self.exporter.busy_changed.connect(self.refresh)
         self._hidden_previous = {}
         self.button = window._quiet('mdi.eraser', 'Clear tree results — saved History is kept', self.clear)
@@ -79,12 +69,6 @@ class TreeResultsController(QObject):
             'Switch to All tests to export the main tree results' if w.profile_tree_button.isChecked() else
             'An Excel export is already in progress' if self.exporter.worker is not None else
             'All collected tests and readers, with retained results, differences and provenance')
-        for action in (self.qualification_action, self.update_qualification_action):
-            action.setIcon(icons.icon('mdi.clipboard-check-outline', t.TEXT_MUTED))
-            action.setEnabled(self.export_action.isEnabled())
-        self.qualification_action.setToolTip(
-            'Switch to All tests to build a qualification report' if w.profile_tree_button.isChecked()
-            else QUALIFICATION_TIP)
 
     def collected(self, same_workspace, retained=None):
         w = self.window

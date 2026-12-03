@@ -1,5 +1,41 @@
 # Pytest Runner GUI
 
+## Page Qualification — v1.11.0
+
+Une nouvelle page **Qualification** dans la barre latérale suit une version
+(par exemple *V3.5*) sur un ou plusieurs readers, au quotidien. Elle ne lance
+rien et ne demande aucun ajout : tout run archivé sur ses readers, avec son
+YAML, compte automatiquement, groupe par groupe. Elle remplace les menus
+**Qualification report…** et **Update qualification report…** de la 1.10.0.
+
+- **New qualification** : un nom, les readers, et le point de départ — le
+  prochain run, ou un run archivé précis choisi dans la liste (date, nom,
+  readers, résultats, YAML). **Change start…** le déplace ensuite. Les tickets
+  Jira et commentaires de la qualification précédente peuvent être repris.
+- En haut, une carte par reader : couverture, barre réussis / échecs / ignorés
+  et nombre de tests lancés. Les noms longs n'affichent qu'une fois leur
+  préfixe commun (« Reader 1 », « Reader 15 »…), le nom complet en infobulle.
+- L'arbre a une colonne par reader (*done*, nombre d'échecs, pourcentage,
+  *not run*, puis le verdict des tests et paramètres). Filtres **Failed**,
+  **Not run**, **Readers disagree** et recherche.
+- À droite, le verdict et le dernier run de chaque reader, puis le **ticket
+  Jira** et le **commentaire**, enregistrés pendant la saisie, sur n'importe
+  quelle ligne (un groupe entier compris).
+- **Run missing** et **Rerun failed** cochent les tests dans Run Tests et
+  lancent un run classique sur le reader choisi ; la page se met à jour dès
+  l'archivage. **Runs used…** écarte un run douteux.
+- **Compare with…** compare avec une autre qualification du projet, sur les
+  readers communs : **Regression**, **Fixed**, **Still failing**, **New**,
+  **Not rerun**, avec des filtres dédiés.
+- **Export Excel** écrit un classeur à partager, en lecture seule : Overview,
+  Results (arbre au niveau de détail choisi), Runs, et Comparison pendant une
+  comparaison. **Import notes from a 1.10.0 report…** reprend une fois les
+  tickets et commentaires d'un ancien rapport.
+
+Règles de verdict inchangées : le run le plus récent l'emporte, un test répété
+dans un run garde son pire verdict, un NOT RUN n'efface rien, et un SKIPPED
+récent indique le verdict qu'il remplace.
+
 ## Rapport de qualification par reader — v1.10.0
 
 Le rapport de qualification rassemble, pour un ou plusieurs readers, les runs

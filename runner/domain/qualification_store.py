@@ -8,6 +8,8 @@ n'est plus qu'un export.
 """
 from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -16,10 +18,97 @@ import uuid
 
 from runner.domain.disabled_tests import parameter_base, workspace_key
 from runner.domain.models import Kind, Status, worst
-from runner.domain.qualification_report import apply_run, fingerprint, run_verdicts
 from runner.domain.tree import build_tree
 
 SCHEMA = 1
+VERDICTS = (Status.PASSED, Status.FAILED, Status.ERROR, Status.SKIPPED)
+
+
+# ---------------------------------------------------------------------------
+# Regles de verdict
+# ---------------------------------------------------------------------------
+
+def fingerprint(text):
+    """Empreinte du contenu YAML, pas de son nom.
+
+    Un onglet de run travaille sur une copie toujours nommee config.yaml : le
+    nom ne distingue pas deux environnements, le contenu si.
+    """
+    return '' if text is None else sha256(text.replace('\r\n', '\n').encode('utf-8')).hexdigest()[:12]
+
+
+def _executed(name):
+    status = Status.__members__.get(str(name))
+    # NOT RUN signale une execution manquante : il n'efface jamais un vrai verdict.
+    return status if status in VERDICTS else None
+
+
+def run_verdicts(entry):
+    """Verdict de chaque test dans un run : le pire de ses executions.
+
+    Un echec sur trois repetitions est un vrai signal pour une qualification ;
+    la derniere execution reussie ne doit pas le masquer.
+    """
+    executions = {}
+    for nodeid, name in entry.executions:
+        status = _executed(name)
+        if status is not None:
+            executions.setdefault(nodeid, []).append(status)
+    for nodeid, name in entry.test_statuses.items():
+        status = _executed(name)
+        if status is not None and nodeid not in executions:
+            executions[nodeid] = [status]
+    return {nodeid: (worst(values), tuple(values)) for nodeid, values in executions.items()}
+
+
+@dataclass(frozen=True)
+class Outcome:
+    status: Status
+    entry: object
+    tries: int
+    history: tuple = ()        # ((entry, status), ...) du plus ancien au plus recent
+    executions: tuple = ()     # executions du run retenu
+    was: Status | None = None  # verdict anterieur masque par un SKIPPED recent
+
+    @property
+    def unstable(self):
+        return len(set(self.executions)) > 1
+
+
+def apply_run(outcomes, entry, verdicts=None):
+    """Ajoute un run plus recent que ceux deja appliques ; le dernier verdict gagne.
+
+    Separe de merge : une qualification suivie en continu applique chaque
+    nouveau run sans recalculer tout son historique.
+    """
+    for nodeid, (status, executions) in (run_verdicts(entry) if verdicts is None else verdicts).items():
+        previous = outcomes.get(nodeid)
+        steps = (previous.history if previous else ()) + ((entry, status),)
+        was = None
+        if status is Status.SKIPPED:
+            earlier = [value for _, value in steps[:-1] if value is not Status.SKIPPED]
+            was = earlier[-1] if earlier else None
+        outcomes[nodeid] = Outcome(status, entry, len(steps), steps, executions, was)
+    return outcomes
+
+
+def merge(runs):
+    """Dernier verdict par test entre les runs ; le pire a l'interieur d'un run."""
+    outcomes = {}
+    for entry in sorted(runs, key=lambda entry: entry.timestamp):
+        apply_run(outcomes, entry)
+    return outcomes
+
+
+def run_label(entry):
+    return (entry.run_name.strip() or entry.profile_name.strip()
+            or (f'Run #{entry.build_number}' if entry.build_number is not None else entry.id))
+
+
+def run_date(entry):
+    return datetime.fromtimestamp(entry.timestamp).strftime('%Y-%m-%d %H:%M')
+
+
 BAD = (Status.FAILED, Status.ERROR)
 # Empreinte YAML par run : lire la copie archivee a chaque rafraichissement
 # coutait un acces disque par run et par lecteur.

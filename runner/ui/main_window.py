@@ -3735,8 +3735,6 @@ class MainWindow(QMainWindow):
                 menu.addSeparator()
             self.tree_results.refresh()
             menu.addAction(self.tree_results.export_action)
-            menu.addAction(self.tree_results.qualification_action)
-            menu.addAction(self.tree_results.update_qualification_action)
             menu.addAction(self.tree_results.action)
         return menu
 

@@ -6,7 +6,7 @@ import pytest
 from runner.domain.history import RunEntry
 from runner.domain.models import Status
 from runner.domain import qualification_store as qs
-from runner.domain.qualification_report import fingerprint
+from runner.domain.qualification_store import fingerprint
 
 NODES = ['tests/test_atr.py::test_cold', 'tests/test_atr.py::test_warm',
          'tests/test_apdu.py::TestSelect::test_aid[1]', 'tests/test_apdu.py::TestSelect::test_aid[2]',
@@ -129,17 +129,19 @@ def test_export_is_a_read_only_workbook_with_overview_results_and_runs(tmp_path)
     assert not any(name.startswith('_') for name in book.sheetnames)
 
     # Import ponctuel depuis un rapport 1.10.0 : meme cles, rien n'est ecrase.
-    from runner.domain import qualification_report as report
+    # Un rapport 1.10.0 : feuille Results, en-tetes en ligne 6, colonne Row ID.
+    from openpyxl import Workbook
     old = tmp_path / 'old.xlsx'
-    report.write_report(old, workspace=str(tmp_path / 'project'), yaml=fingerprint(LAB), readers=('A',),
-                        runs={'A': [entries[0]]}, version='1', nodeids=NODES)
-    book = load_workbook(old)
-    sheet = book['Results']
-    headers = [cell.value for cell in sheet[6]]
-    for r in range(7, sheet.max_row + 1):
-        key = sheet.cell(r, headers.index('Row ID') + 1).value
-        if key in ('test:tests/test_atr.py::test_warm', 'test:tests/test_atr.py::test_cold'):
-            sheet.cell(r, headers.index('Jira ticket') + 1).value = 'OLD-1'
+    book = Workbook()
+    sheet = book.active
+    sheet.title = 'Results'
+    for c, header in enumerate(['Name', 'Verdict', 'Jira ticket', 'Comment', 'Row ID'], 1):
+        sheet.cell(6, c, header)
+    for r, key in enumerate(['test:tests/test_atr.py::test_warm', 'test:tests/test_atr.py::test_cold',
+                             'section:unavailable', 'group:tests'], 7):
+        sheet.cell(r, 5, key)
+        if key.startswith('test:'):
+            sheet.cell(r, 3, 'OLD-1')
     book.save(old)
     assert import_notes(old, q) == (1, 1)
     assert q.notes['test:tests/test_atr.py::test_cold']['jira'] == 'OLD-1'
@@ -181,3 +183,21 @@ def test_compare_annotates_the_tree_per_common_reader(tmp_path):
     assert (totals['Regression'], totals['Fixed'], totals['Same'], totals['']) == (1, 1, 1, 1)
     assert qs.change_label(node('group:tests / test_atr.py').change_counts['A']) == '1 regression · 1 fixed'
     assert qs.change_state(node('group:tests / test_atr.py').change_counts['A']) == 'failed'
+
+
+def test_latest_run_wins_worst_inside_a_run_and_not_run_never_erases(tmp_path):
+    first = run(tmp_path, 'first', 10, {NODES[0]: 'FAILED', NODES[1]: 'PASSED', NODES[4]: 'PASSED'})
+    repeated = run(tmp_path, 'repeat', 20, {NODES[1]: 'PASSED'},
+                   executions=[(NODES[1], 'PASSED'), (NODES[1], 'FAILED'), (NODES[1], 'PASSED')])
+    fixed = run(tmp_path, 'fixed', 30, {NODES[0]: 'PASSED', NODES[4]: 'NOT_RUN'})
+    outcomes = qs.merge([fixed, first, repeated])
+    assert outcomes[NODES[0]].status is Status.PASSED and outcomes[NODES[0]].tries == 2
+    assert [s for _, s in outcomes[NODES[0]].history] == [Status.FAILED, Status.PASSED]
+    assert outcomes[NODES[1]].status is Status.FAILED and outcomes[NODES[1]].unstable
+    assert outcomes[NODES[4]].status is Status.PASSED and outcomes[NODES[4]].entry.id == 'first'
+
+
+def test_recent_skip_is_kept_and_remembers_the_earlier_verdict(tmp_path):
+    outcomes = qs.merge([run(tmp_path, 'first', 10, {NODES[0]: 'PASSED'}),
+                         run(tmp_path, 'later', 20, {NODES[0]: 'SKIPPED'})])
+    assert outcomes[NODES[0]].status is Status.SKIPPED and outcomes[NODES[0]].was is Status.PASSED

@@ -1,20 +1,17 @@
 """Export du tree principal sans changer sa selection ni son affichage."""
 from datetime import datetime
-from hashlib import sha256
 from pathlib import Path
-import re
 from weakref import ref
 
 from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 from shiboken6 import isValid
 
-from runner.domain.disabled_tests import workspace_key
 from runner.domain.models import Reader, Status
 from runner.domain.report_timing import valid_duration
 from runner.domain.tree_results_export import TreeExportRow, TreeResult, TreeSnapshot
-from runner.services.tree_results_service import QualificationReportWorker, TreeResultsExportWorker
+from runner.services.tree_results_service import TreeResultsExportWorker
 
 
 def snapshot_tree(window):
@@ -57,8 +54,6 @@ class TreeResultsExporter(QObject):
         self.worker = None
         self.confirmation = None
         self.origin = None
-        self.status = ''
-        self.report_location = ('', '')
 
     def available(self, window):
         return bool(self.worker is None and window.workspace and window.model._by_nodeid
@@ -86,106 +81,10 @@ class TreeResultsExporter(QObject):
         # rattache a l'hote : fermer l'onglet ne detruit pas son export.
         snapshot = snapshot_tree(window)
         worker = TreeResultsExportWorker(Path(destination), snapshot, window.history.entries(), self.host)
-        self.launch(window, worker, 'Exporting tree results to Excel…')
-
-    # -- Rapport de qualification -------------------------------------------
-
-    def report_key(self, window):
-        return 'qualification_report/' + sha256(workspace_key(window.workspace.path).encode()).hexdigest()
-
-    def environment(self, window):
-        """Empreinte du YAML courant, lu comme au lancement d'un run."""
-        from runner.domain.qualification_report import fingerprint
-        path = window.workspace.config_path
-        if not path:
-            return ''
-        try:
-            return fingerprint(Path(path).read_text(encoding='utf-8-sig'))
-        except (OSError, UnicodeError):
-            return ''
-
-    def qualification(self, window):
-        self.open_qualification(window, update=False)
-
-    def update_qualification(self, window):
-        self.open_qualification(window, update=True)
-
-    def open_qualification(self, window, update):
-        if not self.available(window):
-            return
-        from runner.domain import qualification_report as q
-        from runner.ui.qualification_dialog import QualificationDialog
-        workspace = window.workspace.path
-        yaml = self.environment(window)
-        entries = tuple(window.history.entries())
-        settings = getattr(self.host, 'settings', None)
-        last = str(settings.value(self.report_key(window), '') or '') if settings is not None else ''
-        options = dict(entries=entries, workspace=workspace, yaml=yaml, nodeids=window.model.nodeids())
-        available = q.readers_with_runs(entries, workspace)
-        if update:
-            destination, _ = QFileDialog.getOpenFileName(window, 'Update qualification report', last,
-                                                         'Excel workbook (*.xlsx)')
-            if not destination:
-                return
-            try:
-                info = q.read_report(destination)
-                q.check_scope(info, workspace)
-            except (OSError, ValueError, KeyError) as exc:
-                QMessageBox.warning(window, 'Cannot update this report', str(exc))
-                return
-            # Le rapport garde le YAML de sa qualification, meme si le YAML courant a change.
-            # D'autres lecteurs de l'historique peuvent y etre ajoutes.
-            readers = tuple(dict.fromkeys([*info.readers, *available]))
-            options.update(readers=readers, checked=info.readers, current=info.readers[0], version=info.version,
-                           yaml=info.yaml, included=info.included, known=info.known, update=True, level=info.level,
-                           yaml_label='YAML of this report' if info.yaml == yaml
-                           else 'YAML of this report (not the current one)')
-        else:
-            if not available:
-                QMessageBox.information(window, 'No archived run',
-                    'No archived run belongs to this project yet. Run tests, then create the report.')
-                return
-            # Par defaut, les lecteurs du run courant qui ont deja des runs archives.
-            checked = [reader.name for reader in window.model.readers if reader.name in available] or [available[0]]
-            options.update(readers=available, checked=checked, current=checked[0], yaml_label='Current YAML')
-        dialog = QualificationDialog(window, **options)
-        try:
-            if dialog.exec() != QDialog.Accepted:
-                return
-            runs, version, level = dialog.selection(), dialog.version.text().strip(), dialog.selected_level()
-            readers, known = tuple(runs), dialog.known()
-        finally:
-            dialog.deleteLater()
-        if not update:
-            folder = Path(last).parent if last else Path()
-            label = readers[0] if len(readers) == 1 else f'{len(readers)}_readers'
-            name = re.sub(r'[^A-Za-z0-9._-]+', '_', f'qualification_{version or "version"}_{label or "reader"}')
-            destination, _ = QFileDialog.getSaveFileName(window, 'Save qualification report',
-                str(folder / f'{name}.xlsx'), 'Excel workbook (*.xlsx)')
-            if not destination:
-                return
-            if not destination.lower().endswith('.xlsx'):
-                destination += '.xlsx'
-        if not self.available(window) or window.workspace.path != workspace:
-            window.status_label.setText('Wait for collection or execution to finish, then try again.')
-            return
-        # Les runs deja connus du rapport restent connus, meme purges de l'historique.
-        previous = options.get('known') or {}
-        known = {reader: tuple(dict.fromkeys([*previous.get(reader, ()), *ids])) for reader, ids in known.items()}
-        report = dict(workspace=workspace, yaml=options['yaml'], readers=readers, version=version,
-                      nodeids=window.model.nodeids(), runs=runs, known=known, level=level)
-        worker = QualificationReportWorker(Path(destination), report, self.host)
-        self.report_location = (self.report_key(window), str(destination))
-        self.launch(window, worker, 'Writing qualification report…')
-
-    # -- Thread commun --------------------------------------------------------
-
-    def launch(self, window, worker, status):
         self.worker = worker
         self.origin = ref(window)
-        self.status = status
         self.busy_changed.emit()
-        window.status_label.setText(status)
+        window.status_label.setText('Exporting tree results to Excel…')
         worker.finished.connect(self.finished)
         worker.start()
 
@@ -196,28 +95,24 @@ class TreeResultsExporter(QObject):
         self.busy_changed.emit()
         origin = self.origin() if self.origin else None
         self.origin = None
-        qualification = isinstance(worker, QualificationReportWorker)
-        if ok and qualification and getattr(self.host, 'settings', None) is not None:
-            self.host.settings.setValue(*self.report_location)
-        if origin is not None and isValid(origin) and origin.status_label.text() == self.status:
-            origin.status_label.setText(('Qualification report saved' if qualification else 'Tree results exported to Excel')
-                                        if ok else ('Qualification report failed' if qualification else 'Tree results export failed'))
+        if origin is not None and isValid(origin) and origin.status_label.text() == 'Exporting tree results to Excel…':
+            origin.status_label.setText('Tree results exported to Excel' if ok else 'Tree results export failed')
         closing = getattr(self.host, '_close_after_tree_export', False)
         if not closing:
             if ok:
-                self.offer_open(worker.destination, worker.summary())
+                self.offer_open(worker.destination, worker.counts)
             else:
-                QMessageBox.critical(self.host, 'Qualification report failed' if qualification else 'Export failed', message)
+                QMessageBox.critical(self.host, 'Export failed', message)
         worker.deleteLater()
 
-    def offer_open(self, path, summary):
+    def offer_open(self, path, counts):
         if self.confirmation is not None:
             self.confirmation.close()
         dialog = QMessageBox(self.host)
         dialog.setWindowTitle('Export complete')
         dialog.setIcon(QMessageBox.Information)
         dialog.setTextFormat(Qt.PlainText)
-        dialog.setText(f'{summary}\n{path}')
+        dialog.setText(f'{counts[0]} tests exported · {counts[1]} with reader differences\n{path}')
         open_button = dialog.addButton('Open Excel', QMessageBox.ActionRole)
         dialog.addButton(QMessageBox.Close)
         dialog.setAttribute(Qt.WA_DeleteOnClose)

@@ -574,46 +574,11 @@ when available. Archived base YAML fingerprints help identify different run
 configurations; they do not describe per-test YAML overrides. Missing archives
 never erase retained verdicts. Export runs in the background and offers
 <i>Open Excel</i> when complete. Switch to <i>All tests</i> to export the main tree.</p>
-<h2>Qualification report</h2>
-<p>A qualification report gathers the runs you already made on one or more
-readers, group by group, into one Excel file. Nothing is run again. In
-<i>All tests</i>, open <i>More tree actions</i> or right-click in the tree, then
-choose <b>Qualification report…</b>. The window reads from top to bottom.</p>
-<p><i>1 · Readers</i>: one card per reader, with its coverage, a bar of passed,
-failed and skipped tests (the empty part is still to run) and the number of
-runs used. Use <b>Include</b> to put a reader in the report, and click a card to
-choose its runs: each reader keeps its own selection.</p>
-<p><i>2 · Coverage by group</i>: one row per main group, one column per included
-reader. Each cell says <i>done</i>, how many tests failed, how many are run, or
-<i>not run</i>, so you see what is left to run and where.</p>
-<p><i>3 · Runs used</i>: the archived runs of this project on the selected
-reader, newest first. <i>Adds to report</i> shows how many tests each checked
-run still supplies: an old run fully run again since adds nothing. Each check
-or uncheck shows its effect, for example +6 tests. Unchecked runs are dimmed.
-Runs with another YAML content are marked <i>Other YAML</i> and stay unchecked.
-Select the first run of the version and choose <b>Start from selected run</b>
-to leave out older runs.</p>
-<p>Last, give a version label such as <i>FW 2.1</i> and the detail level, next to
-the button that writes the workbook.</p>
-<p>For each test, the latest checked run wins. Within one run, a repeated test
-keeps its worst verdict and is flagged <i>Unstable</i>. A NOT RUN never replaces
-an earlier verdict. A recent SKIPPED is kept and flagged <i>Was PASSED</i> (or
-the earlier verdict). Parameterized cases are grouped on one test row.</p>
-<p>The workbook has two sheets. <i>Summary</i> shows coverage, verdicts per
-top-level group, the failed tests with a link to their row, and the runs
-included. <i>Results</i> follows the test tree: groups, sub-groups, files,
-classes, tests and parameters, each parent summarizing what it contains. With
-several readers, each reader has its own verdict column, and
-<i>Reader differences</i> marks tests whose readers disagree; run, date and
-tries are in the cell notes.
-<i>Detail in Excel</i> chooses what is open when the workbook opens: Groups,
-Sub-groups, Files, Tests or Parameters. In Excel, use + / − or the outline
-numbers on the left to show more or less. Type Jira tickets and comments on any
-row, from a whole group to one parameter, and add your own columns on the right.</p>
-<p>To complete the report later, run the missing groups as usual, save and close
-the workbook, then choose <b>Update qualification report…</b>. New runs with the
-report's YAML are checked; runs you left out stay unchecked. Jira tickets,
-comments and your columns follow each row. Keep the hidden <i>Row ID</i> column.</p>
+<h2>Following a qualification</h2>
+<p>To follow a version on one or more readers, day after day, use the
+<a href="page:qualification">Qualification</a> page: every archived run counts
+automatically, with Jira tickets, comments and an Excel export. See
+<a href="topic:qualification">Qualification</a>.</p>
 """,
     ),
     HelpTopic(

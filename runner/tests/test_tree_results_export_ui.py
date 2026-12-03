@@ -100,7 +100,7 @@ def test_background_export_keeps_ui_responsive_and_captures_before_changes(windo
         finish.set()
         qtbot.waitUntil(lambda: exporter.worker is None)
     assert (tmp_path / 'report.xlsx').read_bytes() == b'completed'
-    assert completed[0][1] == '3 tests exported · 1 with reader differences'
+    assert completed[0][1] == (3, 1)
     assert window.tree_results.export_action.isEnabled()
     assert window.status_label.text() == 'Tree results exported to Excel'
 
