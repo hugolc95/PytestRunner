@@ -285,7 +285,8 @@ class RunTabsController(QObject):
             # importee. Un simple passage ici conserve les choix en memoire,
             # notamment les lecteurs du Run et des nouveaux onglets.
             from runner.domain.workspace import Workspace
-            context.workspace = Workspace.load(context.workspace.path, path)
+            context.workspace = replace(Workspace.load(context.workspace.path, path),
+                                         reader_override=context.workspace.reader_override)
         else:
             context.workspace = replace(context.workspace, config_path=path)
         return True
@@ -791,6 +792,8 @@ class RunTabsController(QObject):
                 profile_visible=context.profile_tree_button.isChecked(),
                 profile_checked=context.profile_model.checked_nodeids(),
                 readers=context.readers_bar.selected_indexes(),
+                reader_override=([reader.name for reader in context.workspace.reader_override]
+                                 if context.workspace and context.workspace.reader_override is not None else None),
                 detached=entry.floating is not None, geometry=geometry,
                 interpreter=context._interpreter_override,
                 splitter=context.split.saveState().toBase64().data().decode("ascii"),
@@ -833,6 +836,12 @@ class RunTabsController(QObject):
                         setattr(entry, key, dict(mapping))
                 if path:
                     context.workspace = Workspace.load(path, item.get("config", ""))
+                    override = item.get('reader_override')
+                    if (isinstance(override, list) and len(override) <= 128
+                            and all(isinstance(name, str) and name for name in override)):
+                        from runner.domain.models import Reader
+                        context.workspace = replace(context.workspace, reader_override=tuple(
+                            Reader(name, i) for i, name in enumerate(dict.fromkeys(override))))
                     context.workspace_combo.setCurrentText(path)
                     context._tree_workspace = None
                     nodeids = item.get("nodeids", [])

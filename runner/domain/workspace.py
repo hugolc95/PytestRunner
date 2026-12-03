@@ -125,6 +125,9 @@ class Workspace:
     path: str
     config_path: str = ""
     settings: dict = None  # type: ignore[assignment]
+    # Une reprise de qualification peut choisir le materiel independamment
+    # du YAML archive. Ne pas reecrire ce YAML, son empreinte doit rester stable.
+    reader_override: tuple[Reader, ...] | None = None
 
     @classmethod
     def load(cls, path: str, config: str = "") -> "Workspace":
@@ -164,6 +167,8 @@ class Workspace:
         donne un tuple vide -- l'interface ne montre alors aucune notion de
         lecteur.
         """
+        if self.reader_override is not None:
+            return self.reader_override
         reglages = self.settings or {}
         noms: list[str] = []
 

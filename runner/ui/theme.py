@@ -60,6 +60,11 @@ QToolTip {{
     border-radius: {t.RADIUS_SM}px;
     padding: {t.SPACE_1}px {t.SPACE_2}px;
 }}
+QTreeView#QualificationResultsTree, QTreeWidget#QualificationRunsTree {{
+    background-color: {t.BG_SURFACE};
+    alternate-background-color: {t.blend(t.BG_RAISED, t.BG_SURFACE, 0.45)};
+    color: {t.TEXT};
+}}
 
 /* -------------------------------------------------------------- surfaces */
 QFrame#Navigation {{

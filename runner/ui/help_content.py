@@ -578,21 +578,28 @@ never erase retained verdicts. Export runs in the background and offers
 <p>A qualification report gathers the runs you already made on one or more
 readers, group by group, into one Excel file. Nothing is run again. In
 <i>All tests</i>, open <i>More tree actions</i> or right-click in the tree, then
-choose <b>Qualification report…</b>. The window reads from top to bottom.</p>
-<p><i>1 · Readers</i>: one card per reader, with its coverage, a bar of passed,
-failed and skipped tests (the empty part is still to run) and the number of
-runs used. Use <b>Include</b> to put a reader in the report, and click a card to
-choose its runs: each reader keeps its own selection.</p>
-<p><i>2 · Coverage by group</i>: one row per main group, one column per included
-reader. Each cell says <i>done</i>, how many tests failed, how many are run, or
-<i>not run</i>, so you see what is left to run and where.</p>
-<p><i>3 · Runs used</i>: the archived runs of this project on the selected
-reader, newest first. <i>Adds to report</i> shows how many tests each checked
-run still supplies: an old run fully run again since adds nothing. Each check
-or uncheck shows its effect, for example +6 tests. Unchecked runs are dimmed.
-Runs with another YAML content are marked <i>Other YAML</i> and stay unchecked.
-Select the first run of the version and choose <b>Start from selected run</b>
-to leave out older runs.</p>
+choose <b>Qualification report…</b>.</p>
+<p>Choose a reader in the compact list on the left. <b>In report</b> controls
+which readers are exported; each reader keeps its own choice of runs.
+A reader with no results can be included to show missing executions.</p>
+<p><b>Results</b> shows the combined result of the checked runs as a tree.
+The status buttons count individual parameter cases. Filter failed, error,
+not run, passed or skipped cases, or search for a test. Common leading folders
+and class levels are omitted. Parent results summarize the displayed cases.</p>
+<p>Use <b>Select displayed</b>, individual tree checkboxes and <b>Clear selection</b>
+to prepare an exact subset. These checkboxes affect re-running, not the report.
+Without an explicit selection, the prepare button targets failed, error and
+not-run cases in the current search, or all displayed cases in a status filter.
+It creates a new run draft on the inspected reader; it never starts pytest.
+The archived YAML and group/test overrides are preserved. Different YAMLs
+produce separate drafts (at most four at once). Original run selections stay intact.</p>
+<p><b>Choose runs</b> lists the archived runs for this reader, newest first.
+Check the runs to combine. <i>Cases used</i> counts the collected parameter cases
+whose latest verdict comes from each run. Runs with another YAML are marked
+<i>Other YAML</i> and start unchecked. Select the first run of the version and
+choose <b>Use this run and newer</b> to exclude older runs.</p>
+<p><b>Compare readers</b> shows group coverage side by side, counted by test
+function. The Results tab gives the individual cases behind those totals.</p>
 <p>Last, give a version label such as <i>FW 2.1</i> and the detail level, next to
 the button that writes the workbook.</p>
 <p>For each test, the latest checked run wins. Within one run, a repeated test

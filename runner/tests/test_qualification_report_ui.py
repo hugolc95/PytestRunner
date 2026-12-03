@@ -51,7 +51,7 @@ def test_dialog_shows_what_each_run_gives_and_starts_from_a_run(window, qtbot):
     rows = {entry.id: item for entry, item in view.items()}
     assert list(rows) == ['new', 'other-yaml', 'old']  # Plus recent d'abord.
     assert rows['other-yaml'].checkState(DATE) == Qt.Unchecked and rows['other-yaml'].text(YAML) == 'Other YAML'
-    assert rows['new'].text(GIVES) == '+2 tests' and rows['old'].text(GIVES) == '+1 tests'
+    assert rows['new'].text(GIVES) == '2 cases' and rows['old'].text(GIVES) == '1 case'
     card = view.cards['Reader A']
     assert card.percent.text() == '100 %' and view.delta.isHidden()
     assert 'not run' in card.legend.text() and '3 runs' not in card.legend.text()

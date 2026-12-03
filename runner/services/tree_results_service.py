@@ -7,10 +7,11 @@ from runner.domain.tree_results_export import export_tree_results_xlsx
 class QualificationAnalysisWorker(QThread):
     """Pure Python preview data; never read or write a widget in this thread."""
 
-    def __init__(self, *, build=None, index=None, reader=None, selected=(), parent=None):
+    def __init__(self, *, build=None, index=None, reader=None, selected=(), drafts=None, parent=None):
         super().__init__(parent)
         self.build, self.index, self.reader = build, index, reader
         self.selected = frozenset(selected)
+        self.drafts = drafts
         self.value, self.error = None, ''
 
     def run(self):
@@ -27,7 +28,8 @@ class QualificationAnalysisWorker(QThread):
                 self.value = (index, selections, analyses)
             else:
                 self.index.cancelled = self.isInterruptionRequested
-                self.value = self.index.analyze(self.reader, self.selected)
+                self.value = (self.index.rerun_drafts(**self.drafts) if self.drafts is not None
+                              else self.index.analyze(self.reader, self.selected))
         except CancelledError:
             pass
         except Exception as exc:

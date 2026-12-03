@@ -338,14 +338,18 @@ class GroupState:
     tests: int
     run: int
     failed: int
+    partial: int = 0
 
     @property
     def label(self):
         if not self.run:
             return 'not run'
         if self.failed:
-            return f'{self.failed} failed' + ('' if self.run == self.tests else f' · {self.run}/{self.tests} run')
-        return 'done' if self.run == self.tests else f'{self.run}/{self.tests} run'
+            return (f'{self.failed} failed' + ('' if self.run == self.tests else f' · {self.run}/{self.tests} run')
+                    + (f' · {self.partial} partial' if self.partial else ''))
+        if self.run == self.tests:
+            return f'{self.partial} partial' if self.partial else 'done'
+        return f'{self.run}/{self.tests} run' + (f' · {self.partial} partial' if self.partial else '')
 
 
 @dataclass(frozen=True)
@@ -360,7 +364,8 @@ def reader_stats(nodeids, runs):
     rows = tree_rows(nodeids, {None: merge(runs)})
     tests = [row for row in rows if row.kind is Kind.TEST]
     groups = tuple(GroupState(name, len(members), sum(bool(row.outcomes(None)) for row in members),
-                              sum(row.verdict(None) in (Status.FAILED, Status.ERROR) for row in members))
+                              sum(row.verdict(None) in (Status.FAILED, Status.ERROR) for row in members),
+                              sum(0 < len(row.outcomes(None)) < len(row.cases) for row in members))
                    for name, members in group_members(rows).items())
     return ReaderStats(_cover(rows, None), Counter(category(row, None) for row in tests), groups)
 

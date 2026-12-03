@@ -1,5 +1,29 @@
 # Pytest Runner GUI
 
+## Explorer et reprendre une qualification — v1.10.2
+
+La fenêtre utilise une liste de readers à gauche et trois onglets à droite :
+**Results**, **Choose runs**, **Compare readers**. Les statuts filtrables et
+la recherche donnent accès aux cas précis, y compris les paramètres ; les
+classes et le préfixe commun du projet n'encombrent plus l'arbre. Les parents
+résument les cas affichés. Les compteurs de statut sont en cas individuels,
+la comparaison entre groupes reste en fonctions de test et signale les tests
+partiels. Dans **Choose runs**, **Cases used** compte les cas réellement
+conservés de chaque run, sans double comptage entre runs.
+
+**Prepare failed / not run** prépare les échecs, erreurs et cas sans verdict
+du reader inspecté. Un filtre permet de préparer les cas affichés ; les cases
+cochées explicitement restent prioritaires. Cette sélection n'altère ni les
+runs du rapport, ni les cases cochées dans l'onglet de run d'origine. Le bouton
+crée un nouveau brouillon, sans lancer de tests, avec le reader et le YAML
+archivés. Les surcharges YAML des groupes/tests sont conservées ; les différentes
+configurations sont séparées (quatre brouillons au maximum par préparation).
+Le choix du reader reste mémorisé après réouverture des onglets.
+
+Un reader sans résultat peut rester inclus dans le rapport pour rendre les
+exécutions manquantes visibles. L'arbre de résultats est un modèle virtuel,
+sans widget par test, et les calculs des gros historiques restent en arrière-plan.
+
 ## Qualifications volumineuses — v1.10.1
 
 L'ouverture et les changements de sélection des gros historiques sont calculés

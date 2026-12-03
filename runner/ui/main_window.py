@@ -7,6 +7,8 @@ QThread, la fenetre ne fait qu'ecouter leurs signaux.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import os
 import time
 from copy import deepcopy
@@ -2331,7 +2333,12 @@ class MainWindow(QMainWindow):
         if self._collecting or (self._collector is not None and self._collector.isRunning()):
             return
 
+        previous_workspace = self.workspace
         self.workspace = Workspace.load(chemin, self._config_retenue(chemin))
+        if (previous_workspace is not None and previous_workspace.path == self.workspace.path
+                and previous_workspace.config_path == self.workspace.config_path
+                and previous_workspace.reader_override is not None):
+            self.workspace = replace(self.workspace, reader_override=previous_workspace.reader_override)
         if self.run_tabs and not self.run_tabs.ensure_configuration(self):
             return
         self._configuration_source_updated = False
