@@ -92,3 +92,55 @@ def test_board_scales_to_thirty_thousand_tests(tmp_path):
     board = qs.build_board(nodeids, tracker)
     assert board.totals['A'].percent == 100
     assert time.perf_counter() - start < 20
+
+
+def test_export_is_a_read_only_workbook_with_overview_results_and_runs(tmp_path):
+    from openpyxl import load_workbook
+    from runner.domain.qualification_export import export_xlsx, import_notes
+    store, q = qualification(tmp_path)
+    entries = [run(tmp_path, 'a', 10, {NODES[0]: 'PASSED', NODES[1]: 'FAILED', NODES[2]: 'PASSED'}),
+               run(tmp_path, 'a2', 20, {NODES[0]: 'FAILED'}),
+               run(tmp_path, 'b', 10, {NODES[0]: 'PASSED'}, reader='B')]
+    q.notes['test:tests/test_atr.py::test_warm'] = {'jira': 'https://jira.example/browse/CARD-9', 'comment': 'Bench'}
+    q.notes['group:tests / test_apdu.py'] = {'jira': '', 'comment': 'Whole file blocked'}
+    tracker = qs.Tracker(q)
+    tracker.update(entries)
+    board = qs.build_board(NODES, tracker)
+    runs = {reader: tracker.runs(entries, reader) for reader in q.readers}
+    destination = tmp_path / 'export.xlsx'
+    export_xlsx(destination, q, board, runs, {'A': 'A', 'B': 'B'}, level='Files')
+    book = load_workbook(destination)
+    assert book.sheetnames == ['Overview', 'Results', 'Runs']
+    overview = [row for row in book['Overview'].iter_rows(min_row=7, values_only=True) if row[0]]
+    assert overview[0][:7] == ('A', '60 %', '3/4', 2, 0, 1, 2)
+    assert overview[3][:4] == ('tests / test_atr.py', 2, '2 failed', '50 %')
+    failed = [row for row in overview if row[0] == 'tests / test_atr.py / test_warm'][0]
+    assert failed[1:5] == ('FAILED', 'not run', 'CARD-9', 'Bench')
+    ws = book['Results']
+    rows = {row[0].value: row for row in ws.iter_rows(min_row=7)}
+    assert rows['test_warm'][4].hyperlink.target == 'https://jira.example/browse/CARD-9'
+    assert rows['test_apdu.py'][5].value == 'Whole file blocked'
+    # Niveau Files : les fichiers sont ouverts, les tests replies.
+    assert not ws.row_dimensions[rows['test_atr.py'][0].row].hidden
+    assert ws.row_dimensions[rows['test_warm'][0].row].hidden
+    cold = rows['test_cold'][2]
+    assert cold.value == 'FAILED' and 'PASSED' in cold.comment.text  # Historique en note.
+    assert [row[1] for row in book['Runs'].iter_rows(min_row=7, values_only=True)] == ['a2', 'a', 'b']
+    assert not any(name.startswith('_') for name in book.sheetnames)
+
+    # Import ponctuel depuis un rapport 1.10.0 : meme cles, rien n'est ecrase.
+    from runner.domain import qualification_report as report
+    old = tmp_path / 'old.xlsx'
+    report.write_report(old, workspace=str(tmp_path / 'project'), yaml=fingerprint(LAB), readers=('A',),
+                        runs={'A': [entries[0]]}, version='1', nodeids=NODES)
+    book = load_workbook(old)
+    sheet = book['Results']
+    headers = [cell.value for cell in sheet[6]]
+    for r in range(7, sheet.max_row + 1):
+        key = sheet.cell(r, headers.index('Row ID') + 1).value
+        if key in ('test:tests/test_atr.py::test_warm', 'test:tests/test_atr.py::test_cold'):
+            sheet.cell(r, headers.index('Jira ticket') + 1).value = 'OLD-1'
+    book.save(old)
+    assert import_notes(old, q) == (1, 1)
+    assert q.notes['test:tests/test_atr.py::test_cold']['jira'] == 'OLD-1'
+    assert q.notes['test:tests/test_atr.py::test_warm']['jira'].endswith('CARD-9')

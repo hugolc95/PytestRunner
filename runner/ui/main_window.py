@@ -4582,6 +4582,18 @@ class MainWindow(QMainWindow):
                 tree_worker.finished.connect(close_after_tree_export)
             event.ignore()
             return
+        # Meme garde pour l'export Excel d'une qualification : detruire un
+        # QThread encore en cours fait planter l'application.
+        export_worker = getattr(getattr(self, 'qualification_page', None), 'export_worker', None)
+        if self._run_host is None and export_worker is not None and export_worker.isRunning():
+            if not getattr(self, '_close_after_qualification_export', False):
+                self._close_after_qualification_export = True
+                def close_after_qualification_export():
+                    self._close_after_qualification_export = False
+                    self.close()
+                export_worker.finished.connect(close_after_qualification_export)
+            event.ignore()
+            return
         report_worker = getattr(getattr(self, 'history_dashboard', None), '_report_export_worker', None)
         if self._run_host is None and report_worker is not None and report_worker.isRunning():
             if not getattr(self, '_close_after_report', False):

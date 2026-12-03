@@ -158,3 +158,24 @@ def test_long_reader_names_show_once_and_start_can_move_to_a_run(window, qtbot, 
     monkeypatch.setattr(StartDialog, 'exec', newest)
     page.change_start()
     assert page.current.since == T0 + 20 and page._reader_widgets[0].percent.text() == '33 %'
+
+
+def test_export_excel_from_the_page_in_the_background(window, qtbot, tmp_path, monkeypatch):
+    from openpyxl import load_workbook
+    archive(window, 'a1', 10, {NODES[0]: 'PASSED', NODES[1]: 'FAILED'})
+    page, q = create(window, readers=('Reader A',))
+    assert page.export_button.isVisibleTo(page)
+    levels = [action.text() for action in page.export_button.menu().actions() if not action.isSeparator()]
+    assert levels[-5:] == ['Groups', 'Sub-groups', 'Files', 'Tests (recommended)', 'Parameters']
+    destination = tmp_path / 'out' / 'export.xlsx'
+    destination.parent.mkdir()
+    monkeypatch.setattr('runner.ui.qualification_page.QFileDialog.getSaveFileName',
+                        lambda *_: (str(destination.with_suffix('')), ''))
+    opened = []
+    monkeypatch.setattr(page, 'offer_open', lambda path: opened.append(path))
+    page.export('Parameters')
+    assert page.export_button.text() == 'Exporting…' and not page.export_button.isEnabled()
+    qtbot.waitUntil(lambda: page.export_worker is None, timeout=30000)
+    assert opened == [destination] and page.export_button.isEnabled()
+    assert load_workbook(destination).sheetnames == ['Overview', 'Results', 'Runs']
+    assert window.settings.value(page.export_key()) == str(destination.parent)

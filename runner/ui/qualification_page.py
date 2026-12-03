@@ -7,11 +7,13 @@ les actions lancent un run classique sur ce qui manque ou a echoue.
 """
 from collections import Counter
 from datetime import datetime
+from pathlib import Path
+import re
 import time
 
-from PySide6.QtCore import QAbstractItemModel, QModelIndex, QRectF, QSortFilterProxyModel, Qt, QTimer
-from PySide6.QtGui import QAction, QBrush, QColor, QFont, QPainter
-from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
+from PySide6.QtCore import QAbstractItemModel, QModelIndex, QRectF, QSortFilterProxyModel, Qt, QThread, QTimer, QUrl
+from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QPainter
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton,
                                QSplitter, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTreeView,
@@ -19,6 +21,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDial
                                QVBoxLayout, QWidget)
 
 from runner.domain import qualification_store as qs
+from runner.domain.qualification_export import DEFAULT_LEVEL, export_xlsx, import_notes
+from runner.domain.qualification_report import LEVELS
 from runner.domain.disabled_tests import workspace_key
 from runner.domain.models import Kind, Status
 from runner.domain.qualification_report import fingerprint, run_date, run_label
@@ -514,6 +518,26 @@ class RunsDialog(QDialog):
 # Page
 # ---------------------------------------------------------------------------
 
+class ExportWorker(QThread):
+    """Ecrit le classeur hors du fil UI ; il ne recoit aucun objet Qt."""
+
+    def __init__(self, destination, qualification, board, runs, labels, level, parent=None):
+        super().__init__(parent)
+        self.destination = destination
+        self.args = (qualification, board, runs, labels, level)
+        self.result = (False, 'Export did not complete.')
+
+    def run(self):
+        qualification, board, runs, labels, level = self.args
+        try:
+            export_xlsx(self.destination, qualification, board, runs, labels, level)
+            self.result = (True, '')
+        except ValueError as exc:
+            self.result = (False, str(exc))
+        except Exception as exc:
+            self.result = (False, f'{type(exc).__name__}: {exc}')
+
+
 class QualificationPage(QWidget):
     def __init__(self, history, window, store=None):
         super().__init__(window)
@@ -521,6 +545,7 @@ class QualificationPage(QWidget):
         self.store = store or qs.QualificationStore(history.racine.parent / 'qualifications')
         self.qualifications, self.trackers, self.boards = [], {}, {}
         self.current = None
+        self.export_worker = None
         self._dirty = True
         self._loading_note = False
         self._note_key = None
@@ -566,6 +591,16 @@ class QualificationPage(QWidget):
         self.title.setStyleSheet(f'font-size:{t.TEXT_LG + 4}px; font-weight:700;')
         head.addWidget(self.title)
         head.addStretch()
+        self.export_button = QPushButton('Export Excel')
+        self.export_button.setIcon(icons.icon('mdi.file-excel-outline', t.TEXT_MUTED))
+        self.export_button.setToolTip('Write a workbook to share: overview, results tree and runs used')
+        export_menu = QMenu(self.export_button)
+        export_menu.addSection('Rows open in Excel')
+        for level in LEVELS:
+            label = level + (' (recommended)' if level == DEFAULT_LEVEL else '')
+            export_menu.addAction(label, lambda level=level: self.export(level))
+        self.export_button.setMenu(export_menu)
+        head.addWidget(self.export_button)
         self.runs_button = QPushButton('Runs used…')
         self.runs_button.clicked.connect(self.edit_runs)
         head.addWidget(self.runs_button)
@@ -575,6 +610,8 @@ class QualificationPage(QWidget):
         self.more_menu = QMenu(self.more_button)
         self.start_action = self.more_menu.addAction('Change start…', self.change_start)
         self.close_action = self.more_menu.addAction('Close qualification', self.toggle_closed)
+        self.import_action = self.more_menu.addAction('Import notes from a 1.10.0 report…', self.import_notes)
+        self.more_menu.addSeparator()
         self.delete_action = self.more_menu.addAction('Delete qualification', self.delete_qualification)
         self.more_button.setMenu(self.more_menu)
         head.addWidget(self.more_button)
@@ -644,7 +681,7 @@ class QualificationPage(QWidget):
         self.empty.setAlignment(Qt.AlignCenter)
         self.empty.setStyleSheet(f'color:{t.TEXT_MUTED}; padding:40px;')
         column.addWidget(self.empty)
-        self.board_widgets = [self.title, self.runs_button, self.more_button, self.meta, self.view,
+        self.board_widgets = [self.title, self.export_button, self.runs_button, self.more_button, self.meta, self.view,
                               self.missing_button, self.failed_button, self.search,
                               *self.filter_buttons.values()]
         return panel
@@ -946,6 +983,85 @@ class QualificationPage(QWidget):
             return
         self.current = q
         self.refresh()
+
+    # -- Export Excel -----------------------------------------------------------
+
+    def export_key(self):
+        return 'qualification_export/folder'
+
+    def export(self, level=DEFAULT_LEVEL):
+        q = self.current
+        if q is None or self.export_worker is not None:
+            return
+        tracker, board, entries = self._board(q)
+        settings = getattr(self.window, 'settings', None)
+        folder = str(settings.value(self.export_key(), '') or '') if settings is not None else ''
+        name = re.sub(r'[^A-Za-z0-9._-]+', '_', f'Qualification_{q.name}_{datetime.now():%Y-%m-%d}')
+        destination, _ = QFileDialog.getSaveFileName(self, 'Export qualification to Excel',
+                                                     str(Path(folder or Path.home()) / f'{name}.xlsx'),
+                                                     'Excel workbook (*.xlsx)')
+        if not destination:
+            return
+        if not destination.lower().endswith('.xlsx'):
+            destination += '.xlsx'
+        runs = {reader: tracker.runs(entries, reader) for reader in q.readers}
+        # Copie des notes : la saisie peut continuer pendant l'ecriture.
+        snapshot = qs.Qualification(**{**q.__dict__, 'notes': {k: dict(v) for k, v in q.notes.items()}})
+        worker = ExportWorker(Path(destination), snapshot, board, runs, short_names(q.readers), level, self)
+        self.export_worker = worker
+        self.export_button.setEnabled(False)
+        self.export_button.setText('Exporting…')
+        worker.finished.connect(self._export_finished)
+        worker.start()
+
+    def _export_finished(self):
+        worker, self.export_worker = self.export_worker, None
+        self.export_button.setEnabled(True)
+        self.export_button.setText('Export Excel')
+        ok, message = worker.result
+        if getattr(self.window, '_close_after_qualification_export', False):
+            worker.deleteLater()
+            return
+        if ok:
+            settings = getattr(self.window, 'settings', None)
+            if settings is not None:
+                settings.setValue(self.export_key(), str(worker.destination.parent))
+            self.offer_open(worker.destination)
+        else:
+            QMessageBox.critical(self, 'Export failed', message)
+        worker.deleteLater()
+
+    def offer_open(self, path):
+        dialog = QMessageBox(QMessageBox.Information, 'Export complete', f'Workbook saved:\n{path}',
+                             QMessageBox.Close, self)
+        dialog.setTextFormat(Qt.PlainText)
+        open_button = dialog.addButton('Open Excel', QMessageBox.ActionRole)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+
+        def clicked(button):
+            if button is open_button and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve()))):
+                QMessageBox.warning(self, 'Unable to open Excel', f'Open the workbook manually:\n{path}')
+        dialog.buttonClicked.connect(clicked)
+        dialog.open()
+
+    def import_notes(self):
+        q = self.current
+        if q is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, 'Import notes from a 1.10.0 report', '',
+                                              'Excel workbook (*.xlsx)')
+        if not path:
+            return
+        try:
+            imported, skipped = import_notes(path, q)
+            self.store.save(q)
+        except (OSError, ValueError, KeyError) as exc:
+            QMessageBox.warning(self, 'Cannot import notes', str(exc))
+            return
+        self._show_board()
+        QMessageBox.information(self, 'Notes imported',
+            f'{imported} Jira tickets or comments imported.'
+            + (f' {skipped} rows already had notes here and were kept.' if skipped else ''))
 
     def edit_runs(self):
         q = self.current

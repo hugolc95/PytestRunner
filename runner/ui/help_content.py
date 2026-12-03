@@ -1051,6 +1051,14 @@ Run Tests and start a normal run; the qualification updates when it is archived.
 <b>Runs used…</b> lists the runs that count; uncheck one to leave it out, for
 example after a bench problem. Close a qualification when the version is done:
 later runs no longer change it.</p>
+<p><b>Export Excel</b> writes a workbook to share, as often as you like: choose
+which rows are open in Excel, from Groups to Parameters. <i>Overview</i> shows
+each reader's coverage, the main groups per reader and the failed tests with
+their Jira tickets and comments. <i>Results</i> is the tree with one verdict
+column per reader; Excel's + / − show more or less. <i>Runs</i> lists the runs
+that count. The workbook is never read back: notes are typed on this page.
+In the <i>…</i> menu, <b>Import notes from a 1.10.0 report…</b> brings back the
+tickets and comments of an older report once, without replacing notes typed here.</p>
 """,
     ),
     HelpTopic(
