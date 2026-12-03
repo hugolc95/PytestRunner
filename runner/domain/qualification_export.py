@@ -118,7 +118,6 @@ def _header(ws, r, count):
 STATES = {'done': COLORS['PASSED'], 'failed': COLORS['FAILED'], 'partial': COLORS['SKIPPED'],
           'skipped': COLORS['SKIPPED'], 'missing': COLORS['Not run yet'],
           'info': ('DBEAFE', '1D4ED8'), 'same': ('F1F5F9', '64748B')}
-DEFAULT_LEVEL = 'Tests'
 
 
 def _state(cell, state):
@@ -128,11 +127,16 @@ def _state(cell, state):
     cell.alignment = Alignment(horizontal='center', vertical='center')
 
 
-def _visible(node, level):
+def _in_level(node, level, base):
+    """Lignes d'une feuille de niveau.
+
+    `base` est la profondeur des groupes principaux : avec un dossier racine
+    unique, la feuille Groups ne contiendrait sinon que ce dossier.
+    """
     if level == 'Groups':
-        return node.depth == 0
+        return not node.leaf and node.depth <= base
     if level == 'Sub-groups':
-        return node.depth <= 1
+        return not node.leaf and node.depth <= base + 1
     if level == 'Files':
         return node.kind in (Kind.FOLDER, Kind.MODULE)
     if level == 'Tests':
@@ -208,17 +212,24 @@ def _overview(ws, q, board, labels, runs):
                 _jira(ws.cell(r, 2 + len(readers)), note['jira'])
 
 
-def _results(ws, q, board, labels, level):
+LEVEL_HINTS = {'Groups': 'Main groups', 'Sub-groups': 'Main groups and their sub-groups',
+               'Files': 'Folders and test files', 'Tests': 'Every test, parameters grouped on their test',
+               'Parameters': 'Every test and every parameter'}
+
+
+def _level(ws, q, board, labels, level, base):
+    """Une feuille par niveau, sans ligne masquee : on supprime ensuite celles qui ne servent pas."""
     readers = q.readers
     headers = ['Name', 'Tests'] + [labels[reader] for reader in readers] + ['Jira ticket', 'Comment']
     widths = {'Name': 60, 'Tests': 8, 'Jira ticket': 16, 'Comment': 50}
     widths.update({labels[reader]: 16 for reader in readers})
-    _base(ws, f'Qualification {q.name} · Results', f'Detail shown: {level} · Use + / − or the outline numbers '
-          'on the left to show more or less', headers, widths)
+    _base(ws, f'Qualification {q.name} · {level}', f'{LEVEL_HINTS[level]} · Delete the sheets you do not need',
+          headers, widths)
     ws.freeze_panes = 'B7'
     ws.sheet_properties.outlinePr.summaryBelow = False
-    previous = None
     for node in _walk(board.roots):
+        if not _in_level(node, level, base):
+            continue
         first = next(iter(node.cells.values()))
         count = '' if node.kind is Kind.CASE else (first.tests if not node.leaf else len(node.cases))
         note = q.note(node.key)
@@ -245,12 +256,8 @@ def _results(ws, q, board, labels, level):
                     target.comment = Comment(steps[:32000], 'Pytest Runner')
         if note.get('jira'):
             _jira(ws.cell(r, 3 + len(readers)), note['jira'])
-        dimension = ws.row_dimensions[r]
-        dimension.outlineLevel = min(node.depth, 7)
-        dimension.hidden = not _visible(node, level)
-        if previous is not None and dimension.hidden and not ws.row_dimensions[previous].hidden:
-            ws.row_dimensions[previous].collapsed = True
-        previous = r
+        # Plan Excel conserve : + / − replient encore un groupe dans la feuille.
+        ws.row_dimensions[r].outlineLevel = min(node.depth, 7)
     ws.sheet_format.outlineLevelRow = min(max((node.depth for node in _walk(board.roots)), default=0), 7)
 
 
@@ -300,19 +307,24 @@ def _comparison(ws, q, board, labels, comparison):
             _row(ws, [f'{removed} tests verified in {base} on {labels[reader]} are no longer collected'])
 
 
-def export_xlsx(destination, qualification, board, runs, labels=None, level=DEFAULT_LEVEL, comparison=None):
-    """Ecrit le classeur puis le remplace d'un coup : un fichier ouvert reste intact."""
+def export_xlsx(destination, qualification, board, runs, labels=None, comparison=None):
+    """Ecrit le classeur complet puis le remplace d'un coup : un fichier ouvert reste intact.
+
+    Toutes les feuilles de niveau sont ecrites : plutot qu'un choix avant
+    l'export, on supprime dans Excel celles qui ne servent pas.
+    """
     destination = Path(destination)
     if destination.suffix.lower() != '.xlsx':
         raise ValueError('Save the export as an .xlsx file.')
-    if level not in LEVELS:
-        raise ValueError(f'Choose a detail level among: {", ".join(LEVELS)}.')
     labels = labels or {reader: reader or 'No reader' for reader in qualification.readers}
     book = Workbook()
     overview = book.active
     overview.title = 'Overview'
     _overview(overview, qualification, board, labels, runs)
-    _results(book.create_sheet('Results'), qualification, board, labels, level)
+    groups = main_groups(board)
+    base = groups[0].depth if groups else 0
+    for level in LEVELS:
+        _level(book.create_sheet(level), qualification, board, labels, level, base)
     if comparison is not None:
         _comparison(book.create_sheet('Comparison', 1), qualification, board, labels, comparison)
     _runs(book.create_sheet('Runs'), qualification, runs, labels)

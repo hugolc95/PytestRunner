@@ -87,6 +87,8 @@ def test_notes_are_saved_as_you_type_and_shown_in_the_tree(window, qtbot):
     page.view.setCurrentIndex(pin)
     assert page.detail_title.text() == 'test_pin' and page.detail_table.item(0, 1).text() == 'FAILED'
     assert page.detail_table.item(0, 2).text().startswith('a1 · ')
+    runs = page.detail_runs
+    assert [runs.topLevelItem(0).text(c) for c in (1, 2, 3)] == ['Reader A', 'a1', 'FAILED']
     qtbot.keyClicks(page.jira, 'CARD-7')
     page.comment.setPlainText('Bench timing')
     qtbot.waitUntil(lambda: page.saved.text() == 'Saved', timeout=5000)
@@ -164,20 +166,19 @@ def test_export_excel_from_the_page_in_the_background(window, qtbot, tmp_path, m
     from openpyxl import load_workbook
     archive(window, 'a1', 10, {NODES[0]: 'PASSED', NODES[1]: 'FAILED'})
     page, q = create(window, readers=('Reader A',))
-    assert page.export_button.isVisibleTo(page)
-    levels = [action.text() for action in page.export_button.menu().actions() if not action.isSeparator()]
-    assert levels[-5:] == ['Groups', 'Sub-groups', 'Files', 'Tests (recommended)', 'Parameters']
+    assert page.export_button.isVisibleTo(page) and page.export_button.menu() is None
     destination = tmp_path / 'out' / 'export.xlsx'
     destination.parent.mkdir()
     monkeypatch.setattr('runner.ui.qualification_page.QFileDialog.getSaveFileName',
                         lambda *_: (str(destination.with_suffix('')), ''))
     opened = []
     monkeypatch.setattr(page, 'offer_open', lambda path: opened.append(path))
-    page.export('Parameters')
+    page.export_button.click()
     assert page.export_button.text() == 'Exporting…' and not page.export_button.isEnabled()
     qtbot.waitUntil(lambda: page.export_worker is None, timeout=30000)
     assert opened == [destination] and page.export_button.isEnabled()
-    assert load_workbook(destination).sheetnames == ['Overview', 'Results', 'Runs']
+    assert load_workbook(destination).sheetnames == ['Overview', 'Groups', 'Sub-groups', 'Files', 'Tests',
+                                                     'Parameters', 'Runs']
     assert window.settings.value(page.export_key()) == str(destination.parent)
 
 
@@ -215,7 +216,8 @@ def test_compare_two_versions_on_common_readers(window, qtbot, tmp_path, monkeyp
     page.export()
     qtbot.waitUntil(lambda: page.export_worker is None, timeout=30000)
     book = load_workbook(destination)
-    assert book.sheetnames == ['Overview', 'Comparison', 'Results', 'Runs']
+    assert book.sheetnames == ['Overview', 'Comparison', 'Groups', 'Sub-groups', 'Files', 'Tests',
+                               'Parameters', 'Runs']
     lines = [row for row in book['Comparison'].iter_rows(min_row=7, values_only=True) if row[0]]
     assert lines[0][:2] == ('test_card.py / test_read', 'PASSED → FAILED · Regression')
     page.compare_with(None)
@@ -230,3 +232,7 @@ def test_detail_says_what_a_recent_skip_hides(window, qtbot):
     page.view.setCurrentIndex(page.proxy.index(0, 0, page.proxy.index(0, 0)))
     assert page.detail_table.item(0, 1).text() == 'SKIPPED'
     assert page.detail_note.text() == 'Skipped now: Reader A was PASSED before'
+    assert [page.detail_runs.topLevelItem(i).text(2) for i in range(2)] == ['a2', 'a1']
+    # Un groupe resume chaque run : combien de tests et quels verdicts.
+    page.view.setCurrentIndex(page.proxy.index(0, 0))
+    assert page.detail_runs.topLevelItem(0).text(3) == 'SKIPPED'

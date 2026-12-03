@@ -21,8 +21,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDial
                                QVBoxLayout, QWidget)
 
 from runner.domain import qualification_store as qs
-from runner.domain.qualification_export import DEFAULT_LEVEL, export_xlsx, import_notes
-from runner.domain.qualification_export import LEVELS
+from runner.domain.qualification_export import export_xlsx, import_notes
 from runner.domain.disabled_tests import workspace_key
 from runner.domain.models import Kind, Status
 from runner.domain.qualification_store import fingerprint, run_date, run_label
@@ -567,20 +566,28 @@ class RunsDialog(QDialog):
 # Page
 # ---------------------------------------------------------------------------
 
+def _leaves(node):
+    """Lignes qui portent un verdict : parametres, ou tests sans parametres."""
+    if node.kind is Kind.CASE or (node.kind is Kind.TEST and not node.children):
+        yield node
+    for child in node.children:
+        yield from _leaves(child)
+
+
 class ExportWorker(QThread):
     """Ecrit le classeur hors du fil UI ; il ne recoit aucun objet Qt."""
 
-    def __init__(self, destination, qualification, board, runs, labels, level, parent=None, comparison=None):
+    def __init__(self, destination, qualification, board, runs, labels, parent=None, comparison=None):
         super().__init__(parent)
         self.destination = destination
         self.comparison = comparison
-        self.args = (qualification, board, runs, labels, level)
+        self.args = (qualification, board, runs, labels)
         self.result = (False, 'Export did not complete.')
 
     def run(self):
-        qualification, board, runs, labels, level = self.args
+        qualification, board, runs, labels = self.args
         try:
-            export_xlsx(self.destination, qualification, board, runs, labels, level, self.comparison)
+            export_xlsx(self.destination, qualification, board, runs, labels, self.comparison)
             self.result = (True, '')
         except ValueError as exc:
             self.result = (False, str(exc))
@@ -644,13 +651,9 @@ class QualificationPage(QWidget):
         head.addStretch()
         self.export_button = QPushButton('Export Excel')
         self.export_button.setIcon(icons.icon('mdi.file-excel-outline', t.TEXT_MUTED))
-        self.export_button.setToolTip('Write a workbook to share: overview, results tree and runs used')
-        export_menu = QMenu(self.export_button)
-        export_menu.addSection('Rows open in Excel')
-        for level in LEVELS:
-            label = level + (' (recommended)' if level == DEFAULT_LEVEL else '')
-            export_menu.addAction(label, lambda level=level: self.export(level))
-        self.export_button.setMenu(export_menu)
+        self.export_button.setToolTip('Write a workbook to share: overview, one sheet per level '
+                                      '(groups to parameters) and runs used')
+        self.export_button.clicked.connect(lambda: self.export())
         head.addWidget(self.export_button)
         self.compare_button = QPushButton('Compare with…')
         self.compare_button.setIcon(icons.icon('mdi.compare-horizontal', t.TEXT_MUTED))
@@ -770,6 +773,16 @@ class QualificationPage(QWidget):
         column.addWidget(self.detail_table)
         self.detail_note = _muted('', wrap=True)
         column.addWidget(self.detail_note)
+        # Les runs qui ont donne ces verdicts prennent la place restante :
+        # c'est la que l'on comprend une ligne, avant d'y mettre un ticket.
+        title = QLabel('Recent runs')
+        title.setStyleSheet('font-weight:600;')
+        column.addWidget(title)
+        self.detail_runs = QTreeWidget()
+        self.detail_runs.setRootIsDecorated(False)
+        self.detail_runs.setHeaderLabels(['Date', 'Reader', 'Run', 'Result'])
+        self.detail_runs.setSelectionMode(QAbstractItemView.NoSelection)
+        column.addWidget(self.detail_runs, 1)
         column.addWidget(_muted('Jira ticket'))
         self.jira = QLineEdit()
         self.jira.setPlaceholderText('CARD-1423 or a Jira link')
@@ -777,8 +790,11 @@ class QualificationPage(QWidget):
         column.addWidget(self.jira)
         column.addWidget(_muted('Comment'))
         self.comment = QPlainTextEdit()
+        self.comment.setPlaceholderText('What was found, who is on it…')
+        line = self.comment.fontMetrics().lineSpacing()
+        self.comment.setFixedHeight(line * 4 + 16)
         self.comment.textChanged.connect(self._note_edited)
-        column.addWidget(self.comment, 1)
+        column.addWidget(self.comment)
         self.saved = _muted('')
         column.addWidget(self.saved)
         self._set_detail_enabled(False)
@@ -1005,6 +1021,7 @@ class QualificationPage(QWidget):
             self.detail_title.setText('Select a row')
             self.detail_path.setText('')
             self.detail_table.setRowCount(0)
+            self.detail_runs.clear()
             self.detail_note.setText('')
             self.jira.clear()
             self.comment.clear()
@@ -1017,6 +1034,7 @@ class QualificationPage(QWidget):
         comparison = self.model.comparison
         readers = comparison.readers if comparison is not None else self.current.readers
         self.detail_table.setColumnCount(4 if comparison is not None else 3)
+        self.detail_table.setColumnHidden(2, False)
         self.detail_table.setHorizontalHeaderLabels(
             ['Reader', 'Verdict', comparison.base.name, 'Change'] if comparison is not None
             else ['Reader', 'Verdict', 'Last run'])
@@ -1066,9 +1084,12 @@ class QualificationPage(QWidget):
                 items = [name, verdict, before, after]
             for column, item in enumerate(items):
                 self.detail_table.setItem(row, column, item)
-        height = self.detail_table.horizontalHeader().height() + sum(
-            self.detail_table.rowHeight(r) for r in range(self.detail_table.rowCount())) + 4
-        self.detail_table.setFixedHeight(min(height, 320))
+        # La colonne de la version de base est vide pour un groupe : on la masque.
+        if comparison is not None:
+            self.detail_table.setColumnHidden(2, not node.leaf)
+        rows_height = sum(self.detail_table.rowHeight(r) for r in range(self.detail_table.rowCount()))
+        self.detail_table.setFixedHeight(min(self.detail_table.horizontalHeader().height() + rows_height + 4, 260))
+        self._show_recent_runs(node, labels)
         notes = (['Unstable in its latest run on ' + ', '.join(unstable)] if unstable else []) + (
             ['Skipped now: ' + '; '.join(earlier)] if earlier else [])
         self.detail_note.setText('\n'.join(notes))
@@ -1078,6 +1099,39 @@ class QualificationPage(QWidget):
         self._set_detail_enabled(True)
         self.saved.setText('')
         self._loading_note = False
+
+    def _show_recent_runs(self, node, labels, limit=100):
+        """Runs ayant donne un verdict sous cette ligne, les plus recents d'abord."""
+        found = {}
+        for leaf in _leaves(node):
+            for reader, outcomes in leaf.history.items():
+                for outcome in outcomes.values():
+                    for entry, status in outcome.history:
+                        key = (entry.timestamp, entry.id, reader)
+                        found.setdefault(key, (entry, reader, Counter()))[2][status] += 1
+        self.detail_runs.clear()
+        for key in sorted(found, reverse=True)[:limit]:
+            entry, reader, counts = found[key]
+            if sum(counts.values()) == 1:
+                result = next(iter(counts)).label
+            else:
+                result = ' · '.join(f'{counts[s]} {s.label.lower()}' for s in
+                                    (Status.FAILED, Status.ERROR, Status.SKIPPED, Status.PASSED) if counts[s])
+            # Date courte : le panneau est etroit et le resultat est ce qu'on lit.
+            item = QTreeWidgetItem([datetime.fromtimestamp(entry.timestamp).strftime('%m-%d %H:%M'),
+                                    labels.get(reader, _name(reader)), run_label(entry), result])
+            item.setToolTip(0, run_date(entry))
+            item.setToolTip(1, _name(reader))
+            item.setToolTip(3, result)
+            bad = counts[Status.FAILED] + counts[Status.ERROR]
+            item.setForeground(3, QBrush(QColor(t.status_color(Status.FAILED if bad else Status.PASSED))))
+            self.detail_runs.addTopLevelItem(item)
+        if not found:
+            empty = QTreeWidgetItem(['', '', 'No run yet on these readers', ''])
+            empty.setForeground(2, QBrush(QColor(t.TEXT_MUTED)))
+            self.detail_runs.addTopLevelItem(empty)
+        for column in range(3):
+            self.detail_runs.resizeColumnToContents(column)
 
     def _note_edited(self, *_):
         if not self._loading_note and self._note_key:
@@ -1140,7 +1194,7 @@ class QualificationPage(QWidget):
     def export_key(self):
         return 'qualification_export/folder'
 
-    def export(self, level=DEFAULT_LEVEL):
+    def export(self):
         q = self.current
         if q is None or self.export_worker is not None:
             return
@@ -1159,7 +1213,7 @@ class QualificationPage(QWidget):
         # Copie des notes : la saisie peut continuer pendant l'ecriture.
         snapshot = qs.Qualification(**{**q.__dict__, 'notes': {k: dict(v) for k, v in q.notes.items()}})
         comparison = self._comparison(q, board, entries) if self.compare_id else None
-        worker = ExportWorker(Path(destination), snapshot, board, runs, short_names(q.readers), level, self,
+        worker = ExportWorker(Path(destination), snapshot, board, runs, short_names(q.readers), self,
                               comparison=comparison)
         self.export_worker = worker
         self.export_button.setEnabled(False)

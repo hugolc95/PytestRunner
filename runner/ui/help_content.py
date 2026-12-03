@@ -1023,12 +1023,12 @@ changed for each test: <i>Regression</i>, <i>Fixed</i>, <i>Still failing</i>,
 <i>Same</i>; groups count their changes. The filters switch to Regressions,
 Fixed, Still failing, New and Not rerun, and the detail panel shows both
 verdicts. Choose <b>Stop comparing</b> in the same menu to go back.</p>
-<p><b>Export Excel</b> writes a workbook to share, as often as you like: choose
-which rows are open in Excel, from Groups to Parameters. <i>Overview</i> shows
-each reader's coverage, the main groups per reader and the failed tests with
-their Jira tickets and comments. <i>Results</i> is the tree with one verdict
-column per reader; Excel's + / − show more or less. <i>Runs</i> lists the runs
-that count. The workbook is never read back: notes are typed on this page.
+<p><b>Export Excel</b> writes a complete workbook to share, as often as you
+like. <i>Overview</i> shows each reader's coverage, the main groups per reader
+and the failed tests with their Jira tickets and comments. Then one sheet per
+level: <i>Groups</i>, <i>Sub-groups</i>, <i>Files</i>, <i>Tests</i> and
+<i>Parameters</i>, each with one verdict column per reader, Jira and Comment.
+Delete the sheets you do not need. <i>Runs</i> lists the runs that count. The workbook is never read back: notes are typed on this page.
 In the <i>…</i> menu, <b>Import notes from a 1.10.0 report…</b> brings back the
 tickets and comments of an older report once, without replacing notes typed here.</p>
 """,

@@ -108,21 +108,25 @@ def test_export_is_a_read_only_workbook_with_overview_results_and_runs(tmp_path)
     board = qs.build_board(NODES, tracker)
     runs = {reader: tracker.runs(entries, reader) for reader in q.readers}
     destination = tmp_path / 'export.xlsx'
-    export_xlsx(destination, q, board, runs, {'A': 'A', 'B': 'B'}, level='Files')
+    export_xlsx(destination, q, board, runs, {'A': 'A', 'B': 'B'})
     book = load_workbook(destination)
-    assert book.sheetnames == ['Overview', 'Results', 'Runs']
+    assert book.sheetnames == ['Overview', 'Groups', 'Sub-groups', 'Files', 'Tests', 'Parameters', 'Runs']
+    names = lambda sheet: [row[0] for row in book[sheet].iter_rows(min_row=7, values_only=True)]
+    # Racine unique « tests » : les groupes partent des fichiers qu'elle contient.
+    assert names('Groups') == ['tests', 'test_atr.py', 'test_apdu.py', 'test_cl.py']
+    assert names('Files') == ['tests', 'test_atr.py', 'test_apdu.py', 'test_cl.py']
+    assert 'test_aid' in names('Tests') and '[1]' not in names('Tests')
+    assert names('Parameters').count('[1]') == 1
+    assert not any(book['Tests'].row_dimensions[r].hidden for r in range(7, book['Tests'].max_row + 1))
     overview = [row for row in book['Overview'].iter_rows(min_row=7, values_only=True) if row[0]]
     assert overview[0][:7] == ('A', '60 %', '3/4', 2, 0, 1, 2)
     assert overview[3][:4] == ('tests / test_atr.py', 2, '2 failed', '50 %')
     failed = [row for row in overview if row[0] == 'tests / test_atr.py / test_warm'][0]
     assert failed[1:5] == ('FAILED', 'not run', 'CARD-9', 'Bench')
-    ws = book['Results']
+    ws = book['Tests']
     rows = {row[0].value: row for row in ws.iter_rows(min_row=7)}
     assert rows['test_warm'][4].hyperlink.target == 'https://jira.example/browse/CARD-9'
     assert rows['test_apdu.py'][5].value == 'Whole file blocked'
-    # Niveau Files : les fichiers sont ouverts, les tests replies.
-    assert not ws.row_dimensions[rows['test_atr.py'][0].row].hidden
-    assert ws.row_dimensions[rows['test_warm'][0].row].hidden
     cold = rows['test_cold'][2]
     assert cold.value == 'FAILED' and 'PASSED' in cold.comment.text  # Historique en note.
     assert [row[1] for row in book['Runs'].iter_rows(min_row=7, values_only=True)] == ['a2', 'a', 'b']

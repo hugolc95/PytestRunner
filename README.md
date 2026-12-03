@@ -27,8 +27,9 @@ YAML, compte automatiquement, groupe par groupe. Elle remplace les menus
 - **Compare with…** compare avec une autre qualification du projet, sur les
   readers communs : **Regression**, **Fixed**, **Still failing**, **New**,
   **Not rerun**, avec des filtres dédiés.
-- **Export Excel** écrit un classeur à partager, en lecture seule : Overview,
-  Results (arbre au niveau de détail choisi), Runs, et Comparison pendant une
+- **Export Excel** écrit un classeur complet à partager, en lecture seule :
+  Overview, une feuille par niveau (Groups, Sub-groups, Files, Tests,
+  Parameters) à supprimer selon le besoin, Runs, et Comparison pendant une
   comparaison. **Import notes from a 1.10.0 report…** reprend une fois les
   tickets et commentaires d'un ancien rapport.
 
