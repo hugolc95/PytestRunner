@@ -2,32 +2,32 @@
 
 ## Explorer et reprendre une qualification — v1.10.2
 
-La fenêtre utilise une liste de readers à gauche et trois onglets à droite :
-**Results**, **Choose runs**, **Compare readers**. Les statuts filtrables et
-la recherche donnent accès aux cas précis, y compris les paramètres ; les
-classes et le préfixe commun du projet n'encombrent plus l'arbre. Les parents
-résument les cas affichés. Les compteurs de statut sont en cas individuels,
-la comparaison entre groupes reste en fonctions de test et signale les tests
-partiels. Dans **Choose runs**, **Cases used** compte les cas réellement
-conservés de chaque run, sans double comptage entre runs.
+La qualification se consulte dans une seule vue : readers compacts en haut,
+arbre commun et colonnes de verdicts côte à côte. **Add runs** permet de
+sélectionner plusieurs runs de plusieurs readers, puis d'appliquer les choix
+une seule fois. Leurs readers sont inclus automatiquement. **Choose runs**
+permet de revoir les sources ; recherche et sélection des lignes affichées
+évitent de cocher chaque run. **Use this run and newer** fixe un point de départ
+par reader sans modifier les autres.
 
-**Prepare failed + error + not run** prépare les échecs, erreurs et cas sans verdict
-du reader inspecté. Un filtre permet de préparer les cas affichés ; les cases
-cochées explicitement restent prioritaires. Cette sélection n'altère ni les
-runs du rapport, ni les cases cochées dans l'onglet de run d'origine. Le bouton
-crée un nouveau brouillon, sans lancer de tests, avec le reader et le YAML
-archivés. Les surcharges YAML des groupes/tests sont conservées ; les différentes
-configurations sont séparées (quatre brouillons au maximum par préparation).
-Le choix du reader reste mémorisé après réouverture des onglets.
+**Add reader** inclut les runs au même YAML si l'utilisateur le souhaite, ou
+ajoute un reader sans résultat pour afficher les **NOT RUN**. Le même YAML ne
+prouve pas qu'il s'agit de la même version : les dates et noms des runs restent
+visibles et le choix final est explicite.
 
-Un reader sans résultat peut rester inclus dans le rapport pour rendre les
-exécutions manquantes visibles. L'arbre de résultats est un modèle virtuel,
-sans widget par test, et les calculs des gros historiques restent en arrière-plan.
+Les filtres portent sur les cas paramétrés du reader inspecté. **FAILED**,
+**ERROR**, **SKIPPED**, **PASSED** et **NOT RUN** restent distincts.
+**Differences only** compare les cas entre readers inclus. Un double-clic donne
+le run source et sa date. L'en-tête distingue les cas des fonctions.
+Les classes et le préfixe commun sont omis, comme dans le tree principal.
 
-**FAILED** et **ERROR** ont des compteurs et des couleurs distincts dans les
-readers, les groupes et le résumé Excel. L'en-tête distingue explicitement
-les **cas** des **fonctions**. Les totaux de statut par reader, dans l'interface
-et dans Excel, comptent les cas ; la comparaison des groupes compte les fonctions.
+Les cases cochées servent à la reprise, indépendamment des runs du rapport.
+Elles restent mémorisées pour chaque reader. La préparation montre les readers
+et nombres de cas avant de créer les brouillons, sans lancer les tests.
+**All readers…** prépare les sélections ou les problèmes restants de tous les
+readers inclus. Les YAML archivés et surcharges sont conservés, dans quatre
+brouillons au maximum par préparation. L'arbre reste virtuel et les gros
+historiques sont calculés en arrière-plan.
 
 ## Qualifications volumineuses — v1.10.1
 

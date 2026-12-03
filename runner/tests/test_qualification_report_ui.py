@@ -8,7 +8,8 @@ from openpyxl import load_workbook
 from runner.domain import qualification_report as q
 from runner.domain.history import RunEntry
 from runner.tests.test_tree_result_history import window, NODES
-from runner.ui.qualification_dialog import DATE, GIVES, YAML, QualificationDialog
+from runner.ui.qualification_dialog import QualificationDialog
+from runner.ui.qualification_sources import QualificationRunsDialog
 
 T0 = 1_763_000_000
 
@@ -42,30 +43,30 @@ def test_actions_are_in_both_tree_menus(window):
     assert not any(action.isEnabled() for action in actions)
 
 
-def test_dialog_shows_what_each_run_gives_and_starts_from_a_run(window, qtbot):
+def test_global_runs_picker_shows_yaml_and_keeps_only_the_chosen_version(window, qtbot):
     archive(window, 'old', 10, {n: 'PASSED' for n in NODES})
     archive(window, 'other-yaml', 15, {n: 'FAILED' for n in NODES}, config='log: prod\n')
     archive(window, 'new', 20, {NODES[0]: 'FAILED', NODES[1]: 'PASSED'})
     view = dialog(window)
     qtbot.addWidget(view)
-    rows = {entry.id: item for entry, item in view.items()}
-    assert list(rows) == ['new', 'other-yaml', 'old']  # Plus recent d'abord.
-    assert rows['other-yaml'].checkState(DATE) == Qt.Unchecked and rows['other-yaml'].text(YAML) == 'Other YAML'
-    assert rows['new'].text(GIVES) == '2 cases' and rows['old'].text(GIVES) == '1 case'
-    card = view.cards['Reader A']
-    assert card.percent.text() == '100 %' and view.delta.isHidden()
-    assert 'not run' in card.legend.text() and '3 runs' not in card.legend.text()
-    view.tree.setCurrentItem(rows['new'])
-    view.start_from_selected()
-    assert rows['old'].checkState(DATE) == Qt.Unchecked and rows['old'].text(GIVES) == '—'
-    assert rows['other-yaml'].checkState(DATE) == Qt.Unchecked
+    picker = QualificationRunsDialog(view)
+    qtbot.addWidget(picker)
+    rows = {entry.id: item for entry, item, _ in picker.rows}
+    assert list(rows) == ['new', 'other-yaml', 'old']
+    assert rows['other-yaml'].checkState(0) == Qt.Unchecked
+    assert rows['other-yaml'].isHidden()
+    assert rows['other-yaml'].text(4) == 'Other YAML'
+    assert view.cards['Reader A'].coverage == 100
+    picker.tree.setCurrentItem(rows['new'])
+    picker.start_from_selected()
+    view.set_runs(picker.selected())
     assert [entry.id for entry in view.selected_runs()] == ['new']
-    # L'effet du clic se lit sur la carte, dans l'ecart et dans le tableau des groupes.
-    assert card.percent.text() == '66 %' and view.delta.text() == '-1 tests on Reader A'
-    assert '1 not run' in card.legend.text()
-    assert view.groups.item(0, 2).text() == '1 failed · 2/3 run'
-    rows['old'].setCheckState(DATE, Qt.Checked)
-    assert card.percent.text() == '100 %' and view.delta.text() == '+1 tests on Reader A'
+    assert view.cards['Reader A'].coverage == 66
+    assert view.status_buttons['not_run'].text() == 'Not run 1'
+    assert view.stats['Reader A'].groups[0].label == '1 failed · 2/3 run'
+    rows['old'].setCheckState(0, Qt.Checked)
+    view.set_runs(picker.selected())
+    assert view.cards['Reader A'].coverage == 100
     assert view.summary.text() == 'Reader A 100 %'
 
 
@@ -74,7 +75,9 @@ def test_update_keeps_excluded_runs_unchecked_and_proposes_new_ones(window, qtbo
         archive(window, run_id, offset, {NODES[0]: 'PASSED'})
     view = dialog(window, included={'Reader A': ('kept',)}, known={'Reader A': ('kept', 'excluded')}, update=True)
     qtbot.addWidget(view)
-    states = {entry.id: item.checkState(DATE) for entry, item in view.items()}
+    picker = QualificationRunsDialog(view)
+    qtbot.addWidget(picker)
+    states = {entry.id: item.checkState(0) for entry, item, _ in picker.rows}
     assert states == {'newer': Qt.Checked, 'excluded': Qt.Unchecked, 'kept': Qt.Checked}
 
 
@@ -123,6 +126,23 @@ def test_update_rejects_a_report_from_another_project(window, qtbot, tmp_path, m
     assert 'another project' in warnings[0][-1] and window.tree_results.exporter.worker is None
 
 
+def test_update_can_add_configured_reader_without_any_run(window, monkeypatch):
+    from dataclasses import replace
+    from runner.domain.models import Reader
+    archive(window, 'one', 10, {NODES[0]: 'PASSED'})
+    window.workspace = replace(window.workspace, reader_override=(Reader('New empty reader', 0),))
+    info = q.ReportInfo(window.workspace.path, window.tree_results.exporter.environment(window),
+                        ('Reader A',), 'FW 2.1', {'Reader A': ('one',)}, {'Reader A': ('one',)})
+    monkeypatch.setattr(q, 'read_report', lambda *_: info)
+    monkeypatch.setattr('runner.ui.tree_results_export.QFileDialog.getOpenFileName', lambda *_: ('report.xlsx', ''))
+    def inspect(view):
+        assert view.reader_names == ['Reader A', 'New empty reader']
+        assert view.eligible['New empty reader'] == ()
+        return QDialog.Rejected
+    monkeypatch.setattr(QualificationDialog, 'exec', inspect)
+    window.tree_results.exporter.open_qualification(window, update=True)
+
+
 def test_each_reader_keeps_its_selection_and_shows_its_coverage(window, qtbot):
     archive(window, 'a-old', 10, {n: 'PASSED' for n in NODES})
     archive(window, 'a-new', 20, {NODES[0]: 'PASSED'})
@@ -130,24 +150,22 @@ def test_each_reader_keeps_its_selection_and_shows_its_coverage(window, qtbot):
     view = dialog(window, readers=('Reader A', 'Reader B'), checked=('Reader A', 'Reader B'))
     qtbot.addWidget(view)
     cards = view.cards
-    assert cards['Reader A'].percent.text() == '100 %' and cards['Reader B'].percent.text() == '66 %'
-    assert '2 runs' in cards['Reader A'].legend.text() and '1 failed' in cards['Reader B'].legend.text()
-    assert [view.groups.horizontalHeaderItem(c).text() for c in range(view.groups.columnCount())] == [
-        'Group', 'Functions', 'Reader A', 'Reader B']
-    assert (view.groups.item(0, 2).text(), view.groups.item(0, 3).text()) == ('done', '1 failed · 2/3 run')
-    # Point de depart sur A, puis passage a B et retour : la selection de A tient.
-    view.tree.setCurrentItem(view.tree.topLevelItem(0))
-    view.start_from_selected()
-    assert cards['Reader A'].percent.text() == '33 %'
-    qtbot.mouseClick(cards['Reader B'], Qt.LeftButton)
-    assert view.current == 'Reader B' and [entry.id for entry, _ in view.items()] == ['b-run']
-    qtbot.mouseClick(cards['Reader A'], Qt.LeftButton)
-    assert [entry.id for entry in view.selected_runs()] == ['a-new'] and cards['Reader A'].percent.text() == '33 %'
+    assert cards['Reader A'].coverage == 100 and cards['Reader B'].coverage == 66
+    assert '2 included runs' in cards['Reader A'].button.toolTip()
+    assert '1 FAILED' in cards['Reader B'].button.toolTip()
+    assert view.result_model.readers == ('Reader A', 'Reader B')
+    view.set_runs({'Reader A': {'a-new'}, 'Reader B': {'b-run'}})
+    assert cards['Reader A'].coverage == 33
+    qtbot.mouseClick(cards['Reader B'].button, Qt.LeftButton)
+    assert view.current == 'Reader B'
+    qtbot.mouseClick(cards['Reader A'].button, Qt.LeftButton)
+    assert [entry.id for entry in view.selected_runs()] == ['a-new']
     assert {reader: [e.id for e in runs] for reader, runs in view.selection().items()} == {
         'Reader A': ['a-new'], 'Reader B': ['b-run']}
     assert view.summary.text() == 'Reader A 33 % · Reader B 66 %'
-    cards['Reader B'].include.setChecked(False)
-    assert view.selected_readers() == ('Reader A',) and view.groups.columnCount() == 3
+    view._reader_included('Reader B', False)
+    assert view.selected_readers() == ('Reader A',)
+    assert view.result_model.readers == ('Reader A',)
 
 
 def test_report_with_two_readers_from_the_tree_menu(window, qtbot, tmp_path, monkeypatch):
@@ -155,7 +173,7 @@ def test_report_with_two_readers_from_the_tree_menu(window, qtbot, tmp_path, mon
     archive(window, 'run', 10, {NODES[0]: 'PASSED', NODES[1]: 'FAILED'}, reader='Reader B')
     def accept(self):
         for card in self.cards.values():
-            card.include.setChecked(True)
+            card.active = True
         return QDialog.Accepted
     monkeypatch.setattr(QualificationDialog, 'exec', accept)
     destination = tmp_path / 'two.xlsx'

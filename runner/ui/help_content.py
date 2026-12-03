@@ -579,32 +579,37 @@ never erase retained verdicts. Export runs in the background and offers
 readers, group by group, into one Excel file. Nothing is run again. In
 <i>All tests</i>, open <i>More tree actions</i> or right-click in the tree, then
 choose <b>Qualification report…</b>.</p>
-<p>Choose a reader in the compact list on the left. <b>In report</b> controls
-which readers are exported; each reader keeps its own choice of runs.
-A reader with no results can be included to show missing executions.</p>
-<p><b>Results</b> shows the combined result of the checked runs as a tree.
-The status buttons count individual parameter cases. Filter failed, error,
-not run, passed or skipped cases, or search for a test. Common leading folders
-and class levels are omitted. Parent results summarize the displayed cases.</p>
-<p>FAILED and ERROR have separate counters and colours, including in the reader
-list and group comparison. Reader totals count cases; group totals count
-functions. The header shows both units explicitly.</p>
-<p>Use <b>Select displayed</b>, individual tree checkboxes and <b>Clear selection</b>
-to prepare an exact subset. These checkboxes affect re-running, not the report.
-Without an explicit selection, the prepare button targets failed, error and
-not-run cases in the current search, or all displayed cases in a status filter.
-It creates a new run draft on the inspected reader; it never starts pytest.
-The archived YAML and group/test overrides are preserved. Different YAMLs
-produce separate drafts (at most four at once). Original run selections stay intact.</p>
-<p><b>Choose runs</b> lists the archived runs for this reader, newest first.
-Check the runs to combine. <i>Cases used</i> counts the collected parameter cases
-whose latest verdict comes from each run. Runs with another YAML are marked
-<i>Other YAML</i> and start unchecked. Select the first run of the version and
-choose <b>Use this run and newer</b> to exclude older runs.</p>
-<p><b>Compare readers</b> shows group coverage side by side, counted by test
-function. The Results tab gives the individual cases behind those totals.</p>
-<p>Last, give a version label such as <i>FW 2.1</i> and the detail level, next to
-the button that writes the workbook.</p>
+<p>The qualification stays on one screen. Included readers appear above the
+results tree, with their coverage. Click a reader to target its filters and
+re-run selection; all included readers keep their own result columns.
+Remove a reader with its close button; archived runs are never deleted.</p>
+<p><b>Add runs</b> opens one list for all readers. Search by date, run name or
+reader, then use <b>Select displayed</b> or check individual runs. Apply once:
+readers of the selected runs are included automatically. <b>Choose runs</b>
+opens the same list to change the selection later. <i>Same YAML only</i> hides
+other configurations, except already selected runs. Matching YAML does not
+identify a firmware version: review the run dates and names. Select the first
+run of the version and choose <b>Use this run and newer</b> to replace that
+reader's run selection; other readers stay unchanged.</p>
+<p><b>Add reader</b> can include its matching-YAML runs, across all dates, or
+start with no results. A reader without runs has NOT RUN for all requested
+cases. It can be exported alongside readers with results.</p>
+<p>Status buttons count individual parameter cases. FAILED and ERROR remain
+separate. Filter failed, error, not run, passed or skipped cases, or search for
+a test. <b>Differences only</b> keeps cases with different verdicts across
+included readers. Common leading folders and class levels are omitted.
+Parent results summarize the displayed cases. Double-click a row to see its
+source run and date. The header distinguishes cases from test functions.</p>
+<p>Use tree checkboxes and <b>Clear selection</b> to choose an exact subset for
+re-running. These checkboxes do not change the report. Selections are retained
+per reader, even when filters hide them. Without a selection, the prepare
+button targets failed, error and not-run cases, or the displayed status filter.
+<b>All readers…</b> prepares checked cases or outstanding problems for every
+included reader. Confirm the readers and case counts before creating drafts.
+No tests start automatically. Archived YAML and group/test overrides are
+preserved, with at most four draft tabs per preparation.</p>
+<p>Give the report a version label such as <i>FW 2.1</i> and choose the Excel
+detail level next to the button that writes the workbook.</p>
 <p>For each test, the latest checked run wins. Within one run, a repeated test
 keeps its worst verdict and is flagged <i>Unstable</i>. A NOT RUN never replaces
 an earlier verdict. A recent SKIPPED is kept and flagged <i>Was PASSED</i> (or

@@ -25,6 +25,7 @@ class QualificationResultsModel(QAbstractItemModel):
         super().__init__(parent)
         self.roots, self.nodes, self.leaves = [], {}, {}
         self.analysis = None
+        self.comparison, self.readers, self.reader = {}, (), None
         self.checked, self.matching, self.visible = set(), set(), set()
         self._summaries = {}
 
@@ -73,11 +74,24 @@ class QualificationResultsModel(QAbstractItemModel):
         if clear_checks:
             self.checked.clear()
 
-    def case_status(self, nodeid):
-        result = self.analysis.results.get(nodeid) if self.analysis else None
+    def set_comparison(self, readers, analyses, reader):
+        readers = tuple(readers)
+        changed = readers != self.readers
+        if changed:
+            self.beginResetModel()
+        self.readers, self.comparison, self.reader = readers, dict(analyses), reader
+        self._summaries.clear()
+        if changed:
+            self.endResetModel()
+        elif self.roots:
+            self.headerDataChanged.emit(Qt.Horizontal, 0, self.columnCount() - 1)
+
+    def case_status(self, nodeid, reader=None):
+        analysis = self.comparison.get(reader) if reader is not None else self.analysis
+        result = analysis.results.get(nodeid) if analysis else None
         return result.status if result else Status.NOT_RUN
 
-    def filter_cases(self, status='all', text=''):
+    def filter_cases(self, status='all', text='', differences=False):
         text = text.strip().casefold()
         statuses = {'failed': {Status.FAILED}, 'error': {Status.ERROR}, 'not_run': {Status.NOT_RUN},
                     'passed': {Status.PASSED}, 'skipped': {Status.SKIPPED},
@@ -85,6 +99,7 @@ class QualificationResultsModel(QAbstractItemModel):
         accepted = statuses.get(status)
         self.matching = {case for case in self.leaves
                          if (accepted is None or self.case_status(case) in accepted)
+                         and (not differences or len({self.case_status(case, r) for r in self.readers}) > 1)
                          and (not text or text in case.casefold())}
         self.visible = set()
         self._summaries.clear()
@@ -94,11 +109,11 @@ class QualificationResultsModel(QAbstractItemModel):
                 self.visible.add(node.row.key)
                 node = node.parent
 
-    def summary(self, node):
-        key = node.row.key
+    def summary(self, node, reader=None):
+        key = (node.row.key, reader)
         if key not in self._summaries:
             cases = tuple(case for case in node.row.cases if case in self.matching)
-            counts = Counter(self.case_status(case) for case in cases)
+            counts = Counter(self.case_status(case, reader) for case in cases)
             status = worst(tuple(s for s in counts if s is not Status.NOT_RUN)) if any(
                 s is not Status.NOT_RUN for s in counts) else Status.NOT_RUN
             missing = counts[Status.NOT_RUN]
@@ -108,14 +123,15 @@ class QualificationResultsModel(QAbstractItemModel):
                 status = Status.NOT_RUN
             else:
                 label, color = status.label, t.status_color(status)
+            analysis = self.comparison.get(reader) if reader is not None else self.analysis
             entries = {(r.entry.id, r.entry.timestamp): r.entry for case in cases
-                       if self.analysis and (r := self.analysis.results.get(case)) is not None}
+                       if analysis and (r := analysis.results.get(case)) is not None}
             source = next(iter(entries.values())) if len(entries) == 1 else None
             self._summaries[key] = (status, label, color, len(cases) - missing, source, len(entries), len(cases))
         return self._summaries[key]
 
     def index(self, row, column, parent=QModelIndex()):
-        if row < 0 or column < 0 or column >= 4 or parent.column() > 0:
+        if row < 0 or column < 0 or column >= self.columnCount() or parent.column() > 0:
             return QModelIndex()
         children = parent.internalPointer().children if parent.isValid() else self.roots
         return self.createIndex(row, column, children[row]) if row < len(children) else QModelIndex()
@@ -133,11 +149,14 @@ class QualificationResultsModel(QAbstractItemModel):
         return len(parent.internalPointer().children if parent.isValid() else self.roots)
 
     def columnCount(self, parent=QModelIndex()):
-        return 4
+        return 1 + len(self.readers)
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            return ('Groups / tests', 'Result', 'Cases run', 'Source run')[section]
+            return 'Groups / tests' if section == 0 else self.readers[section - 1] or 'No reader'
+        if orientation == Qt.Horizontal and role == Qt.ToolTipRole and self.readers and section:
+            reader = self.readers[section - 1]
+            return (reader or 'No reader') + (' · filters and re-run target' if reader == self.reader else '')
 
     def flags(self, index):
         if not index.isValid():
@@ -151,6 +170,7 @@ class QualificationResultsModel(QAbstractItemModel):
         if not index.isValid():
             return None
         node, column = index.internalPointer(), index.column()
+        reader = self.readers[column - 1] if self.readers and column else None
         if role == Qt.CheckStateRole and column == 0:
             cases = set(node.row.cases) & self.matching
             count = len(cases & self.checked)
@@ -158,13 +178,12 @@ class QualificationResultsModel(QAbstractItemModel):
         if role == Qt.DecorationRole and column == 0:
             return icons.kind_icon(node.row.kind)
         if role in (Qt.DisplayRole, Qt.DecorationRole, Qt.ForegroundRole, Qt.ToolTipRole):
-            status, label, color, done, source, sources, total = self.summary(node)
+            status, label, color, done, source, sources, total = self.summary(node, reader)
             if role == Qt.DisplayRole:
-                return (self.labels.get(node.row.key, node.row.name), label, f'{done}/{total}',
-                        q.run_label(source) if source else f'{sources} runs' if sources else '—')[column]
-            if role == Qt.DecorationRole and column == 1:
+                return self.labels.get(node.row.key, node.row.name) if column == 0 else label
+            if role == Qt.DecorationRole and column > 0:
                 return icons.status_icon(status, group=bool(node.children))
-            if role == Qt.ForegroundRole and column == 1:
+            if role == Qt.ForegroundRole and column > 0:
                 return QBrush(QColor(color))
             if role == Qt.ToolTipRole:
                 text = f'{node.row.path}\n{done}/{total} displayed cases executed'
@@ -175,6 +194,8 @@ class QualificationResultsModel(QAbstractItemModel):
                 if done < total:
                     text += '\nNot run = no executed verdict in the checked runs.'
                 return text
+        if role == Qt.BackgroundRole and reader == self.reader and column > 0:
+            return QBrush(QColor(t.blend(t.ACCENT, t.BG_SURFACE, 0.10)))
 
     def setData(self, index, value, role=Qt.EditRole):
         if role != Qt.CheckStateRole or not index.isValid():
@@ -201,6 +222,6 @@ class QualificationResultsFilter(QSortFilterProxyModel):
         index = self.sourceModel().index(row, 0, parent)
         return index.internalPointer().row.key in self.sourceModel().visible
 
-    def apply(self, status, text):
-        self.sourceModel().filter_cases(status, text)
+    def apply(self, status, text, differences=False):
+        self.sourceModel().filter_cases(status, text, differences)
         self.invalidateFilter()

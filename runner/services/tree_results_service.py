@@ -28,8 +28,17 @@ class QualificationAnalysisWorker(QThread):
                 self.value = (index, selections, analyses)
             else:
                 self.index.cancelled = self.isInterruptionRequested
-                self.value = (self.index.rerun_drafts(**self.drafts) if self.drafts is not None
-                              else self.index.analyze(self.reader, self.selected))
+                if self.drafts is not None:
+                    jobs = (self.drafts,) if isinstance(self.drafts, dict) else self.drafts
+                    values = []
+                    for job in jobs:
+                        values.extend(self.index.rerun_drafts(**job))
+                        if len(values) > 4:
+                            raise ValueError('This selection needs more than four run tabs. '
+                                             'Prepare fewer readers or tests at a time.')
+                    self.value = tuple(values)
+                else:
+                    self.value = self.index.analyze(self.reader, self.selected)
         except CancelledError:
             pass
         except Exception as exc:

@@ -136,7 +136,7 @@ class TreeResultsExporter(QObject):
                 return
             # Le rapport garde le YAML de sa qualification, meme si le YAML courant a change.
             # D'autres lecteurs de l'historique peuvent y etre ajoutes.
-            readers = tuple(dict.fromkeys([*info.readers, *available]))
+            readers = tuple(dict.fromkeys([*info.readers, *available, *(r.name for r in window.workspace.readers)]))
             options.update(readers=readers, checked=info.readers, current=info.readers[0], version=info.version,
                            yaml=info.yaml, included=info.included, known=info.known, update=True, level=info.level,
                            yaml_label='YAML of this report' if info.yaml == yaml

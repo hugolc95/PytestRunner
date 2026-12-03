@@ -77,20 +77,19 @@ def test_search_and_run_changes_refresh_results_without_losing_filter(window, qt
     view.search_results.clear()
     view.set_result_filter('failed')
     assert not view.result_model.matching  # L'echec ancien a ete remplace par un succes.
-    newest = next(item for e, item in view.items() if e.id == 'new')
-    newest.setCheckState(0, Qt.Unchecked)
+    view.set_runs({'Reader A': {'old'}, 'Reader B': {'b'}})
     assert view.result_model.matching == {NODES[0]}
     assert view.rerun_nodeids() == (NODES[0],)
     root = view.result_model.index(0, 1)
     assert view.result_model.data(root) == 'FAILED'  # L'erreur masquee ne colore pas le groupe filtre.
     view.search_results.setText('no-such-test')
-    view.prepare_rerun()  # Un clic rapide doit attendre la derniere recherche.
+    view.prepare_rerun(confirm=False)  # Un clic rapide doit attendre la derniere recherche.
     assert not view.rerun_request and not view.result_model.matching
 
 
 def test_preparing_returns_a_draft_request_instead_of_accepting_an_export(window, qtbot):
     view = build(window, qtbot)
-    view.prepare_rerun()
+    view.prepare_rerun(confirm=False)
     qtbot.waitUntil(lambda: view.rerun_request is not None, timeout=10000)
     assert view.result() == view.PREPARE_RERUN
     assert len(view.rerun_request) == 1
@@ -212,7 +211,7 @@ def test_30000_case_results_can_be_filtered_selected_and_prepared(qtbot, tmp_pat
     assert len(failed) == 69
     view.result_model.check_displayed()
     assert set(view.rerun_nodeids()) == failed
-    view.prepare_rerun()
+    view.prepare_rerun(confirm=False)
     qtbot.waitUntil(lambda: view.rerun_request is not None, timeout=30000)
     assert len(view.rerun_request) == 1
     assert set(view.rerun_request[0].nodeids) == failed
@@ -239,17 +238,15 @@ def test_error_and_failed_stay_separate_in_cards_groups_filters_and_case_counts(
     view = QualificationDialog(None, entries=[entry], workspace=str(tmp_path), yaml='',
                                nodeids=NODES, readers=['A'], checked=['A'])
     qtbot.addWidget(view)
-    legend = view.cards['A'].legend.text()
+    legend = view.cards['A'].button.toolTip().lower()
     assert '1 failed' in legend and '1 error' in legend
     assert 'failed / error' not in legend
-    assert view.cards['A'].bar.parts[1] == (1 / 5, t.status_color(Status.FAILED))
-    assert view.cards['A'].bar.parts[2] == (1 / 5, t.status_color(Status.ERROR))
+    assert view.coverage_bar.parts[1] == (1 / 5, t.status_color(Status.FAILED))
+    assert view.coverage_bar.parts[2] == (1 / 5, t.status_color(Status.ERROR))
     assert '5 cases · 3 functions' in view.coverage_label.text()
     group = next(g for g in view.stats['A'].groups if 'crypto' in g.name)
     assert group.failed == 1 and group.errors == 1
     assert '1 failed' in group.label and '1 error' in group.label
-    row = next(r for r in range(view.groups.rowCount()) if 'crypto' in view.groups.item(r, 0).text())
-    assert view.groups.item(row, 2).foreground().color().name() == t.status_color(Status.ERROR)
     assert set(view.rerun_nodeids()) == {NODES[1], NODES[2], NODES[3]}
     assert 'error' in view.rerun_button.text()
     view.set_result_filter('error')

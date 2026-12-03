@@ -10,36 +10,33 @@ from runner.domain.qualification_analysis import QualificationIndex
 from openpyxl import load_workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import PatternFill
-from runner.ui.qualification_dialog import DATE, QualificationDialog
+from runner.ui.qualification_dialog import QualificationDialog
+from runner.ui.qualification_sources import QualificationRunsDialog
 
 
-def test_refresh_does_not_reenter_when_it_updates_run_items(qtbot, tmp_path):
-    class ObservedDialog(QualificationDialog):
-        depth = 0
-        max_depth = 0
-
-        def refresh(self, *args):
-            self.depth += 1
-            self.max_depth = max(self.max_depth, self.depth)
-            try:
-                # Bound the broken version's recursion so the regression test
-                # reports the failure instead of killing the pytest process.
-                if self.depth == 1:
-                    super().refresh(*args)
-            finally:
-                self.depth -= 1
-
+def test_run_choices_do_not_recalculate_until_applied(qtbot, tmp_path, monkeypatch):
     nodeids = ['tests/test_crypto.py::test_hmac[a]', 'tests/test_crypto.py::test_hmac[b]']
     entries = [RunEntry(str(i), 1_763_000_000 + i, str(tmp_path), reader='A',
                         test_statuses={nodeids[i % 2]: 'PASSED'},
                         replay_profile={'configuration_name': 'config.yaml',
                                         'configuration_text': 'protocol: T0\n'}) for i in range(12)]
-    view = ObservedDialog(None, entries=entries, workspace=str(tmp_path),
+    view = QualificationDialog(None, entries=entries, workspace=str(tmp_path),
                           yaml=q.fingerprint('protocol: T0\n'), nodeids=nodeids,
                           readers=('A',), checked=('A',))
     qtbot.addWidget(view)
-    view.tree.topLevelItem(0).setCheckState(DATE, Qt.Unchecked)
-    assert view.max_depth == 1
+    calls = []
+    original = view._index.analyze
+    def observed(*args):
+        calls.append(args)
+        return original(*args)
+    monkeypatch.setattr(view._index, 'analyze', observed)
+    picker = QualificationRunsDialog(view)
+    qtbot.addWidget(picker)
+    picker.tree.topLevelItem(0).setCheckState(0, Qt.Unchecked)
+    assert not calls
+    view.set_runs(picker.selected())
+    assert len(calls) == 1
+    assert view.analysis_ready and view.stats['A'].cover.cases_run == 2
 
 
 def test_preview_preserves_verdict_rules_and_does_not_reread_history(tmp_path, monkeypatch):
@@ -111,11 +108,12 @@ def test_30000_cases_multiple_readers_and_rapid_selection_changes(qtbot, tmp_pat
     assert not view.analysis_ready
     qtbot.waitUntil(lambda: view.analysis_ready, timeout=30000)
     assert [view.stats[r].cover.percent for r in ['A', 'B', 'C']] == [100, 100, 100]
-    for entry, item in view.items():
-        item.setCheckState(DATE, Qt.Unchecked)
-        item.setCheckState(DATE, Qt.Checked)
-    # Stale background results must not overwrite this last choice on A.
-    view.tree.topLevelItem(0).setCheckState(DATE, Qt.Unchecked)
+    all_ids = {f'run-{i}' for i in range(4)}
+    for i in range(4):
+        view.set_runs({'A': all_ids - {f'run-{i}'}, 'B': all_ids, 'C': all_ids})
+        view.set_runs({'A': all_ids, 'B': all_ids, 'C': all_ids})
+    # Un ancien calcul ne doit pas ecraser le dernier choix global sur A.
+    view.set_runs({'A': all_ids - {'run-3'}, 'B': all_ids, 'C': all_ids})
     view.show_reader('B')
     view.check_all(False)
     view.check_all(True)
