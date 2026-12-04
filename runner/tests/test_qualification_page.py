@@ -285,3 +285,17 @@ def test_failed_without_ticket_filter_empties_as_tickets_are_linked(window, qtbo
     page.unlink_tickets([page.model.board.nodes['test:test_card.py::test_pin']])
     page.link_ticket([page.model.board.nodes['group:test_card.py']], 'CARD-2')
     assert rows(page) == []
+
+
+def test_any_text_typed_in_jira_is_shown_on_folders_and_tests(window, qtbot):
+    archive(window, 'a1', 10, {NODES[0]: 'FAILED'})
+    page, q = create(window, readers=('Reader A',))
+    group = page.proxy.index(0, 0)
+    page.view.setCurrentIndex(group)
+    qtbot.keyClicks(page.jira, '1423')
+    qtbot.waitUntil(lambda: page.saved.text() == 'Saved', timeout=5000)
+    # Pas une cle Jira, mais une saisie : elle s'affiche et compte comme analysee.
+    assert group.siblingAtColumn(3).data() == '1423'
+    assert {item.id: item for item in page.store.all()}[q.id].notes['group:test_card.py']['jira'] == '1423'
+    page.filter_buttons['untriaged'].click()
+    assert rows(page) == []

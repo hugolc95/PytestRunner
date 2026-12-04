@@ -596,7 +596,10 @@ def annotate_tickets(board, notes):
     ait a reporter le ticket a la main sur chaque parent.
     """
     def visit(node):
-        node.own_tickets = ticket_keys(notes.get(node.key, {}).get('jira', ''))
+        # Le texte saisi est garde tel quel : « 1423 » ou « voir Paul » n'est pas
+        # une cle Jira, mais c'est bien une saisie a afficher et a compter.
+        node.own_text = notes.get(node.key, {}).get('jira', '').strip()
+        node.own_tickets = ticket_keys(node.own_text)
         below = []
         for child in node.children:
             for key in visit(child):

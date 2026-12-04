@@ -202,7 +202,7 @@ class BoardModel(QAbstractItemModel):
         if role == Qt.ForegroundRole and column == 2 + len(self.readers):
             # Les tickets herites des tests se lisent en gris : ce ne sont pas
             # ceux du groupe lui-meme.
-            return QBrush(QColor(t.ACCENT if getattr(node, 'own_tickets', None) else t.TEXT_MUTED))
+            return QBrush(QColor(t.ACCENT if getattr(node, 'own_text', '') else t.TEXT_MUTED))
         if role == Qt.ToolTipRole and column == 2 + len(self.readers):
             own, below = getattr(node, 'own_tickets', []), getattr(node, 'child_tickets', [])
             lines = ([f'On this row: {", ".join(own)}'] if own else []) + (
@@ -238,6 +238,9 @@ def jira_text(node):
     own, below = getattr(node, 'own_tickets', []), getattr(node, 'child_tickets', [])
     if own:
         return ', '.join(own)
+    text = getattr(node, 'own_text', '')
+    if text:
+        return text.splitlines()[0]
     if below:
         shown = ', '.join(below[:3])
         return f'↳ {shown}' + (f' +{len(below) - 3}' if len(below) > 3 else '')
@@ -247,7 +250,7 @@ def jira_text(node):
 def ticketed(node):
     """Un ticket sur la ligne ou sur l'un de ses parents."""
     while node is not None:
-        if getattr(node, 'own_tickets', None):
+        if getattr(node, 'own_text', ''):
             return True
         node = node.parent
     return False
