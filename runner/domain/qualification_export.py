@@ -21,7 +21,8 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter as letter
 
 from runner.domain.models import Kind
-from runner.domain.qualification_store import BAD, CHANGE_STATES, CHANGES, run_date, run_label
+from runner.domain.qualification_store import (BAD, CHANGE_STATES, CHANGES, run_date, run_label, ticket_keys,
+                                               ticket_urls)
 from runner.domain.xlsx_brand import BLUE, RED
 
 HEADER, FIRST = 6, 7
@@ -164,6 +165,76 @@ def _jira(cell, value):
     _ticket(cell)
 
 
+def _tickets(board, notes):
+    """Tickets de chaque ligne et ceux de ses descendants, sans modifier le tableau.
+
+    Le tableau est partage avec la page pendant l'ecriture : on calcule a part.
+    """
+    own, below = {}, {}
+
+    def visit(node):
+        own[node.key] = ticket_keys(notes.get(node.key, {}).get('jira', ''))
+        found = []
+        for child in node.children:
+            for key in visit(child):
+                if key not in found:
+                    found.append(key)
+        below[node.key] = [key for key in found if key not in own[node.key]]
+        return own[node.key] + below[node.key]
+
+    for root in board.roots:
+        visit(root)
+    return own, below
+
+
+def _inherited(cell, keys):
+    """Tickets des tests d'un groupe, en gris : ce ne sont pas ceux du groupe."""
+    _text(cell, '↳ ' + ', '.join(keys))
+    cell.font = Font(name='Aptos', size=10, italic=True, color='64748B')
+
+
+KINDS = {Kind.FOLDER: 'Group', Kind.MODULE: 'File', Kind.CLASS: 'Class', Kind.TEST: 'Test', Kind.CASE: 'Parameter'}
+
+
+def _jira_sheet(ws, q, board, labels, own):
+    """Une ligne par ticket, puis les lignes de l'arbre qui le portent."""
+    readers = q.readers
+    headers = ['Ticket / row', 'Kind'] + [labels[reader] for reader in readers] + ['Comment']
+    widths = {'Ticket / row': 70, 'Kind': 11, 'Comment': 50}
+    widths.update({labels[reader]: 16 for reader in readers})
+    _base(ws, f'Qualification {q.name} · Jira', 'Each ticket and the groups, tests and parameters linked to it',
+          headers, widths)
+    ws.freeze_panes = 'A7'
+    index = {}
+    for node in _walk(board.roots):
+        for key in own.get(node.key, []):
+            index.setdefault(key, []).append(node)
+    urls = ticket_urls([q.notes])
+    if not index:
+        _row(ws, ['No Jira ticket yet: type them on the Qualification page.'])
+    for key in sorted(index):
+        nodes = index[key]
+        failing = sum(1 for node in nodes if any(node.cells[r].verdict in BAD or (not node.leaf and node.cells[r].failed)
+                                                 for r in readers))
+        r = _row(ws, [key, f'{len(nodes)} row' + ('s' if len(nodes) != 1 else '')]
+                 + [None] * len(readers) + [f'{failing} failing' if failing else ''])
+        for c in range(1, len(headers) + 1):
+            ws.cell(r, c).fill = PatternFill('solid', fgColor=GROUP_FILL)
+            ws.cell(r, c).font = Font(name='Aptos', size=11, bold=True, color='002F87')
+        if key in urls:
+            ws.cell(r, 1).hyperlink = urls[key]
+            ws.cell(r, 1).font = Font(name='Aptos', size=11, bold=True, color=BLUE, underline='single')
+        for node in nodes:
+            r = _row(ws, [node.path, KINDS.get(node.kind, '')] + [None] * len(readers)
+                     + [q.note(node.key).get('comment', '')])
+            ws.cell(r, 1).alignment = Alignment(horizontal='left', vertical='center', indent=2)
+            for c, reader in enumerate(readers, 3):
+                cell = node.cells[reader]
+                _text(ws.cell(r, c), cell.label(node.leaf))
+                _state(ws.cell(r, c), cell.state)
+            ws.row_dimensions[r].outlineLevel = 1
+
+
 def _overview(ws, q, board, labels, runs):
     readers = q.readers
     total = sum(len(items) for items in runs.values())
@@ -217,7 +288,7 @@ LEVEL_HINTS = {'Groups': 'Main groups', 'Sub-groups': 'Main groups and their sub
                'Parameters': 'Every test and every parameter'}
 
 
-def _level(ws, q, board, labels, level, base):
+def _level(ws, q, board, labels, level, base, tickets):
     """Une feuille par niveau, sans ligne masquee : on supprime ensuite celles qui ne servent pas."""
     readers = q.readers
     headers = ['Name', 'Tests'] + [labels[reader] for reader in readers] + ['Jira ticket', 'Comment']
@@ -256,6 +327,8 @@ def _level(ws, q, board, labels, level, base):
                     target.comment = Comment(steps[:32000], 'Pytest Runner')
         if note.get('jira'):
             _jira(ws.cell(r, 3 + len(readers)), note['jira'])
+        elif tickets[1].get(node.key):
+            _inherited(ws.cell(r, 3 + len(readers)), tickets[1][node.key])
         # Plan Excel conserve : + / − replient encore un groupe dans la feuille.
         ws.row_dimensions[r].outlineLevel = min(node.depth, 7)
     ws.sheet_format.outlineLevelRow = min(max((node.depth for node in _walk(board.roots)), default=0), 7)
@@ -321,10 +394,12 @@ def export_xlsx(destination, qualification, board, runs, labels=None, comparison
     overview = book.active
     overview.title = 'Overview'
     _overview(overview, qualification, board, labels, runs)
+    tickets = _tickets(board, qualification.notes)
+    _jira_sheet(book.create_sheet('Jira'), qualification, board, labels, tickets[0])
     groups = main_groups(board)
     base = groups[0].depth if groups else 0
     for level in LEVELS:
-        _level(book.create_sheet(level), qualification, board, labels, level, base)
+        _level(book.create_sheet(level), qualification, board, labels, level, base, tickets)
     if comparison is not None:
         _comparison(book.create_sheet('Comparison', 1), qualification, board, labels, comparison)
     _runs(book.create_sheet('Runs'), qualification, runs, labels)

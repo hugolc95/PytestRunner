@@ -12,6 +12,7 @@ from datetime import datetime
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import time
 import uuid
@@ -530,3 +531,94 @@ def change_totals(board, reader):
         else:
             counts.update(root.change_counts.get(reader, {}))
     return counts
+
+
+# ---------------------------------------------------------------------------
+# Tickets Jira
+# ---------------------------------------------------------------------------
+
+_TICKET = re.compile(r'(https?://\S*?/browse/)?\b([A-Za-z][A-Za-z0-9_]*-\d+)\b')
+
+
+def ticket_keys(text):
+    """Cles de tickets d'un champ Jira : « CARD-1, CARD-2 » ou des liens /browse/."""
+    keys = []
+    for match in _TICKET.finditer(text or ''):
+        key = match.group(2).upper()
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
+def ticket_urls(notes_list):
+    """Lien connu de chaque ticket, retenu des que l'URL a ete collee une fois."""
+    urls = {}
+    for notes in notes_list:
+        for note in notes.values():
+            for match in re.finditer(r'https?://\S+?/browse/([A-Za-z][A-Za-z0-9_]*-\d+)', note.get('jira', '')):
+                urls.setdefault(match.group(1).upper(), match.group(0))
+    return urls
+
+
+def known_tickets(qualifications):
+    """Tickets deja utilises dans le projet, les plus frequents d'abord."""
+    counts = Counter()
+    for q in qualifications:
+        for note in q.notes.values():
+            counts.update(ticket_keys(note.get('jira', '')))
+    return [key for key, _ in counts.most_common()]
+
+
+def link_ticket(qualification, keys, ticket):
+    """Ajoute un ticket a des lignes ; un ticket deja present n'est pas double."""
+    for key in keys:
+        note = dict(qualification.notes.get(key, {'jira': '', 'comment': ''}))
+        current = ticket_keys(note.get('jira', ''))
+        if ticket.upper() not in current:
+            note['jira'] = ', '.join(filter(None, [note.get('jira', '').strip(), ticket]))
+        qualification.notes[key] = note
+
+
+def unlink_tickets(qualification, keys):
+    for key in keys:
+        note = dict(qualification.notes.get(key, {}))
+        note['jira'] = ''
+        if note.get('comment'):
+            qualification.notes[key] = note
+        else:
+            qualification.notes.pop(key, None)
+
+
+def annotate_tickets(board, notes):
+    """Tickets propres a chaque ligne, et ceux portes par ses descendants.
+
+    Un groupe montre ainsi les defauts deja connus de ses tests, sans qu'on
+    ait a reporter le ticket a la main sur chaque parent.
+    """
+    def visit(node):
+        node.own_tickets = ticket_keys(notes.get(node.key, {}).get('jira', ''))
+        below = []
+        for child in node.children:
+            for key in visit(child):
+                if key not in below:
+                    below.append(key)
+        node.child_tickets = [key for key in below if key not in node.own_tickets]
+        return node.own_tickets + [key for key in below if key not in node.own_tickets]
+
+    for root in board.roots:
+        visit(root)
+
+
+def ticket_index(board):
+    """Lignes portant chaque ticket, dans l'ordre de l'arbre (apres annotate_tickets)."""
+    index = {}
+
+    def visit(node):
+        for key in getattr(node, 'own_tickets', ()):
+            index.setdefault(key, []).append(node)
+        for child in node.children:
+            visit(child)
+
+    for root in board.roots:
+        visit(root)
+    return dict(sorted(index.items()))

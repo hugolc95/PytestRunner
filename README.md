@@ -17,10 +17,15 @@ YAML, compte automatiquement, groupe par groupe. Elle remplace les menus
   préfixe commun (« Reader 1 », « Reader 15 »…), le nom complet en infobulle.
 - L'arbre a une colonne par reader (*done*, nombre d'échecs, pourcentage,
   *not run*, puis le verdict des tests et paramètres). Filtres **Failed**,
-  **Not run**, **Readers disagree** et recherche.
-- À droite, le verdict et le dernier run de chaque reader, puis le **ticket
-  Jira** et le **commentaire**, enregistrés pendant la saisie, sur n'importe
-  quelle ligne (un groupe entier compris).
+  **Failed, no ticket** (échecs pas encore analysés : aucun ticket sur le test
+  ni sur ses groupes), **Not run**, **Readers disagree** et recherche.
+- À droite, le verdict de chaque reader et les runs récents de la ligne, puis
+  le **ticket Jira** et le **commentaire**, enregistrés pendant la saisie, sur
+  n'importe quelle ligne (un groupe entier compris). Plusieurs tickets par ligne
+  sont possibles ; ceux déjà utilisés dans le projet sont proposés à la saisie.
+- Un groupe sans ticket affiche en gris ceux de ses tests (« ↳ CARD-12 »).
+  Clic droit sur une ou plusieurs lignes : **Link Jira ticket** (ticket connu ou
+  **New ticket…**) et **Remove Jira tickets**.
 - **Run missing** et **Rerun failed** cochent les tests dans Run Tests et
   lancent un run classique sur le reader choisi ; la page se met à jour dès
   l'archivage. **Runs used…** écarte un run douteux.
@@ -28,7 +33,8 @@ YAML, compte automatiquement, groupe par groupe. Elle remplace les menus
   readers communs : **Regression**, **Fixed**, **Still failing**, **New**,
   **Not rerun**, avec des filtres dédiés.
 - **Export Excel** écrit un classeur complet à partager, en lecture seule :
-  Overview, une feuille par niveau (Groups, Sub-groups, Files, Tests,
+  Overview, Jira (chaque ticket et les tests liés, avec leurs verdicts), une
+  feuille par niveau (Groups, Sub-groups, Files, Tests,
   Parameters) à supprimer selon le besoin, Runs, et Comparison pendant une
   comparaison. **Import notes from a 1.10.0 report…** reprend une fois les
   tickets et commentaires d'un ancien rapport.

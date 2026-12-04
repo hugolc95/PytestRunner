@@ -110,7 +110,7 @@ def test_export_is_a_read_only_workbook_with_overview_results_and_runs(tmp_path)
     destination = tmp_path / 'export.xlsx'
     export_xlsx(destination, q, board, runs, {'A': 'A', 'B': 'B'})
     book = load_workbook(destination)
-    assert book.sheetnames == ['Overview', 'Groups', 'Sub-groups', 'Files', 'Tests', 'Parameters', 'Runs']
+    assert book.sheetnames == ['Overview', 'Jira', 'Groups', 'Sub-groups', 'Files', 'Tests', 'Parameters', 'Runs']
     names = lambda sheet: [row[0] for row in book[sheet].iter_rows(min_row=7, values_only=True)]
     # Racine unique « tests » : les groupes partent des fichiers qu'elle contient.
     assert names('Groups') == ['tests', 'test_atr.py', 'test_apdu.py', 'test_cl.py']
@@ -127,6 +127,11 @@ def test_export_is_a_read_only_workbook_with_overview_results_and_runs(tmp_path)
     rows = {row[0].value: row for row in ws.iter_rows(min_row=7)}
     assert rows['test_warm'][4].hyperlink.target == 'https://jira.example/browse/CARD-9'
     assert rows['test_apdu.py'][5].value == 'Whole file blocked'
+    # Un groupe sans ticket montre ceux de ses tests, en gris.
+    assert rows['test_atr.py'][4].value == '↳ CARD-9'
+    jira = [row for row in book['Jira'].iter_rows(min_row=7, values_only=True) if row[0]]
+    assert jira[0][:2] == ('CARD-9', '1 row') and jira[1][:3] == ('tests / test_atr.py / test_warm', 'Test', 'FAILED')
+    assert book['Jira']['A7'].hyperlink.target == 'https://jira.example/browse/CARD-9'
     cold = rows['test_cold'][2]
     assert cold.value == 'FAILED' and 'PASSED' in cold.comment.text  # Historique en note.
     assert [row[1] for row in book['Runs'].iter_rows(min_row=7, values_only=True)] == ['a2', 'a', 'b']
@@ -205,3 +210,26 @@ def test_recent_skip_is_kept_and_remembers_the_earlier_verdict(tmp_path):
     outcomes = qs.merge([run(tmp_path, 'first', 10, {NODES[0]: 'PASSED'}),
                          run(tmp_path, 'later', 20, {NODES[0]: 'SKIPPED'})])
     assert outcomes[NODES[0]].status is Status.SKIPPED and outcomes[NODES[0]].was is Status.PASSED
+
+
+def test_tickets_go_up_to_parents_and_are_indexed(tmp_path):
+    _, q = qualification(tmp_path)
+    tracker = qs.Tracker(q)
+    tracker.update([run(tmp_path, 'a', 10, {NODES[0]: 'FAILED', NODES[2]: 'FAILED'})])
+    board = qs.build_board(NODES, tracker)
+    assert qs.ticket_keys('card-1, https://jira.example/browse/CARD-2 and CARD-1') == ['CARD-1', 'CARD-2']
+    qs.link_ticket(q, ['test:tests/test_atr.py::test_cold', 'case:' + NODES[2]], 'CARD-7')
+    qs.link_ticket(q, ['test:tests/test_atr.py::test_cold'], 'CARD-7')  # Pas de doublon.
+    q.notes['group:tests / test_apdu.py'] = {'jira': 'https://jira.example/browse/CARD-9', 'comment': ''}
+    assert q.notes['test:tests/test_atr.py::test_cold']['jira'] == 'CARD-7'
+    qs.annotate_tickets(board, q.notes)
+    root = board.nodes['group:tests']
+    assert root.own_tickets == [] and root.child_tickets == ['CARD-7', 'CARD-9']
+    apdu = board.nodes['group:tests / test_apdu.py']
+    assert apdu.own_tickets == ['CARD-9'] and apdu.child_tickets == ['CARD-7']
+    index = qs.ticket_index(board)
+    assert [node.key for node in index['CARD-7']] == ['test:tests/test_atr.py::test_cold', 'case:' + NODES[2]]
+    assert qs.ticket_urls([q.notes]) == {'CARD-9': 'https://jira.example/browse/CARD-9'}
+    assert qs.known_tickets([q]) == ['CARD-7', 'CARD-9']
+    qs.unlink_tickets(q, ['test:tests/test_atr.py::test_cold'])
+    assert 'test:tests/test_atr.py::test_cold' not in q.notes

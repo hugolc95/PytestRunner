@@ -15,7 +15,7 @@ from PySide6.QtCore import QAbstractItemModel, QModelIndex, QRectF, QSortFilterP
 from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton,
+                               QListWidgetItem, QMenu, QCompleter, QInputDialog, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton,
                                QSplitter, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTreeView,
                                QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
@@ -30,7 +30,8 @@ from runner.ui import icons, tokens as t
 READERS_PER_ROW = 5
 COMPARE_FILTERS = (('all', 'All'), ('Regression', 'Regressions'), ('Fixed', 'Fixed'),
                    ('Still failing', 'Still failing'), ('New', 'New'), ('Not rerun', 'Not rerun'))
-FILTERS = (('all', 'All'), ('failed', 'Failed'), ('missing', 'Not run'), ('disagree', 'Readers disagree'))
+FILTERS = (('all', 'All'), ('failed', 'Failed'), ('untriaged', 'Failed, no ticket'), ('missing', 'Not run'),
+           ('disagree', 'Readers disagree'))
 STATE_COLORS = {'done': Status.PASSED, 'failed': Status.FAILED, 'partial': Status.SKIPPED,
                 'skipped': Status.SKIPPED, 'missing': None}
 
@@ -190,15 +191,23 @@ class BoardModel(QAbstractItemModel):
                 if cell is None:
                     return ''
                 return '' if node.kind is Kind.CASE else str(cell.tests if not node.leaf else len(node.cases))
-            note = self.notes.get(node.key, {})
-            text = note.get('jira' if column == 2 + len(self.readers) else 'comment', '')
+            if column == 2 + len(self.readers):
+                return jira_text(node)
+            text = self.notes.get(node.key, {}).get('comment', '')
             return text.splitlines()[0] if text else ''
         if role == Qt.FontRole and column == 0 and not node.leaf:
             font = QFont()
             font.setBold(True)
             return font
         if role == Qt.ForegroundRole and column == 2 + len(self.readers):
-            return QBrush(QColor(t.ACCENT))
+            # Les tickets herites des tests se lisent en gris : ce ne sont pas
+            # ceux du groupe lui-meme.
+            return QBrush(QColor(t.ACCENT if getattr(node, 'own_tickets', None) else t.TEXT_MUTED))
+        if role == Qt.ToolTipRole and column == 2 + len(self.readers):
+            own, below = getattr(node, 'own_tickets', []), getattr(node, 'child_tickets', [])
+            lines = ([f'On this row: {", ".join(own)}'] if own else []) + (
+                [f'On tests below: {", ".join(below)}'] if below else [])
+            return '\n'.join(lines) or None
         if role == Qt.ToolTipRole and column == 0:
             return node.path
         if role == Qt.TextAlignmentRole and column == 1:
@@ -209,12 +218,39 @@ class BoardModel(QAbstractItemModel):
         siblings = node.parent.children if node.parent else self.board.roots
         return self.createIndex(siblings.index(node), column, node)
 
-    def refresh_notes(self, key):
-        """Repeint les colonnes Jira et Comment de la ligne annotee."""
-        node = self.board.nodes.get(key) if self.board else None
-        if node is not None:
-            self.dataChanged.emit(self.index_of(node, 2 + len(self.readers)),
-                                  self.index_of(node, 3 + len(self.readers)))
+    def refresh_notes(self, keys):
+        """Repeint Jira et Comment des lignes annotees et de leurs parents (tickets herites)."""
+        if self.board is None:
+            return
+        qs.annotate_tickets(self.board, self.notes)
+        seen = set()
+        for key in ([keys] if isinstance(keys, str) else keys):
+            node = self.board.nodes.get(key)
+            while node is not None and id(node) not in seen:
+                seen.add(id(node))
+                self.dataChanged.emit(self.index_of(node, 2 + len(self.readers)),
+                                      self.index_of(node, 3 + len(self.readers)))
+                node = node.parent
+
+
+def jira_text(node):
+    """Texte de la colonne Jira : tickets de la ligne, sinon « ↳ » ceux de ses tests."""
+    own, below = getattr(node, 'own_tickets', []), getattr(node, 'child_tickets', [])
+    if own:
+        return ', '.join(own)
+    if below:
+        shown = ', '.join(below[:3])
+        return f'↳ {shown}' + (f' +{len(below) - 3}' if len(below) > 3 else '')
+    return ''
+
+
+def ticketed(node):
+    """Un ticket sur la ligne ou sur l'un de ses parents."""
+    while node is not None:
+        if getattr(node, 'own_tickets', None):
+            return True
+        node = node.parent
+    return False
 
 
 class BoardFilter(QSortFilterProxyModel):
@@ -251,6 +287,11 @@ class BoardFilter(QSortFilterProxyModel):
             return False
         if self.mode == 'failed':
             return any(cell.verdict in qs.BAD for cell in node.cells.values())
+        if self.mode == 'untriaged':
+            # Echecs que personne n'a encore analyses : aucun ticket sur la
+            # ligne ni sur un parent (un ticket de groupe couvre ses tests).
+            return (any(cell.verdict in qs.BAD for cell in node.cells.values())
+                    and not ticketed(node))
         if self.mode == 'missing':
             return node.incomplete
         if self.mode == 'disagree':
@@ -724,6 +765,10 @@ class QualificationPage(QWidget):
         self.view.setUniformRowHeights(True)
         self.view.setAlternatingRowColors(False)
         self.view.setSelectionBehavior(QAbstractItemView.SelectRows)
+        # Plusieurs lignes a la fois : un meme defaut touche souvent plusieurs tests.
+        self.view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.view.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self._context_menu)
         self.view.selectionModel().currentChanged.connect(lambda current, _: self._show_detail(current))
         column.addWidget(self.view, 1)
 
@@ -785,7 +830,12 @@ class QualificationPage(QWidget):
         column.addWidget(self.detail_runs, 1)
         column.addWidget(_muted('Jira ticket'))
         self.jira = QLineEdit()
-        self.jira.setPlaceholderText('CARD-1423 or a Jira link')
+        self.jira.setPlaceholderText('CARD-1423, several tickets or a Jira link')
+        self.jira_completer = QCompleter([], self.jira)
+        self.jira_completer.setCaseSensitivity(Qt.CaseInsensitive)
+        self.jira_completer.setFilterMode(Qt.MatchContains)
+        self.jira.setCompleter(self.jira_completer)
+        self.jira_completer.activated.connect(lambda _: self._note_edited())
         self.jira.textEdited.connect(self._note_edited)
         column.addWidget(self.jira)
         column.addWidget(_muted('Comment'))
@@ -920,7 +970,9 @@ class QualificationPage(QWidget):
             self._reader_widgets.append(summary)
         for column in range(READERS_PER_ROW):
             self.readers_row.setColumnStretch(column, 1 if column < per_row else 0)
+        qs.annotate_tickets(board, q.notes)
         self.model.set_board(board, q.readers, q.notes, labels, comparison)
+        self._refresh_completer()
         shown = self.model.readers
         header = self.view.header()
         # Le nom garde une largeur lisible meme avec beaucoup de lecteurs : en
@@ -1090,8 +1142,10 @@ class QualificationPage(QWidget):
         rows_height = sum(self.detail_table.rowHeight(r) for r in range(self.detail_table.rowCount()))
         self.detail_table.setFixedHeight(min(self.detail_table.horizontalHeader().height() + rows_height + 4, 260))
         self._show_recent_runs(node, labels)
+        below = getattr(node, 'child_tickets', [])
         notes = (['Unstable in its latest run on ' + ', '.join(unstable)] if unstable else []) + (
-            ['Skipped now: ' + '; '.join(earlier)] if earlier else [])
+            ['Skipped now: ' + '; '.join(earlier)] if earlier else []) + (
+            ['Tickets on tests below: ' + ', '.join(below)] if below else [])
         self.detail_note.setText('\n'.join(notes))
         note = self.current.note(node.key)
         self.jira.setText(note.get('jira', ''))
@@ -1158,6 +1212,70 @@ class QualificationPage(QWidget):
         except OSError as exc:
             self.saved.setText(f'Could not save: {exc}')
         self.model.refresh_notes(key)
+        self._refresh_completer()
+
+    # -- Tickets Jira ---------------------------------------------------------
+
+    def known_tickets(self):
+        """Tickets deja utilises dans le projet, toutes qualifications confondues."""
+        q = self.current
+        if q is None:
+            return []
+        same = [item for item in self.qualifications if item.workspace == q.workspace and item.id != q.id]
+        return qs.known_tickets([q, *same])
+
+    def _refresh_completer(self):
+        self.jira_completer.model().setStringList(self.known_tickets())
+
+    def selected_nodes(self):
+        rows = self.view.selectionModel().selectedRows(0)
+        return [self.proxy.mapToSource(index).internalPointer() for index in rows]
+
+    def _context_menu(self, position):
+        nodes = self.selected_nodes()
+        if not nodes or self.current is None:
+            return
+        menu = QMenu(self.view)
+        count = f'{len(nodes)} rows' if len(nodes) > 1 else nodes[0].name
+        link = menu.addMenu(f'Link Jira ticket to {count}')
+        known = self.known_tickets()
+        for ticket in known[:15]:
+            link.addAction(ticket, lambda ticket=ticket: self.link_ticket(nodes, ticket))
+        if known:
+            link.addSeparator()
+        link.addAction('New ticket…', lambda: self.new_ticket(nodes))
+        remove = menu.addAction('Remove Jira tickets', lambda: self.unlink_tickets(nodes))
+        remove.setEnabled(any(getattr(node, 'own_tickets', None) for node in nodes))
+        menu.exec(self.view.viewport().mapToGlobal(position))
+
+    def new_ticket(self, nodes):
+        ticket, ok = QInputDialog.getText(self, 'Link Jira ticket', 'Jira ticket or link:')
+        keys = qs.ticket_keys(ticket) if ok else []
+        if ok and ticket.strip():
+            self.link_ticket(nodes, ticket.strip() if not keys or ticket.startswith('http') else keys[0])
+
+    def link_ticket(self, nodes, ticket):
+        self._save_now()
+        q = self.current
+        qs.link_ticket(q, [node.key for node in nodes], ticket)
+        self._save_tickets(nodes)
+
+    def unlink_tickets(self, nodes):
+        self._save_now()
+        qs.unlink_tickets(self.current, [node.key for node in nodes])
+        self._save_tickets(nodes)
+
+    def _save_tickets(self, nodes):
+        try:
+            self.store.save(self.current)
+        except OSError as exc:
+            QMessageBox.warning(self, 'Could not save', str(exc))
+        self.model.refresh_notes([node.key for node in nodes])
+        self._refresh_completer()
+        if self.proxy.mode == 'untriaged':
+            # Les echecs qui viennent d'etre lies a un ticket quittent la liste.
+            self.proxy.set_filter()
+        self._show_detail(self.view.currentIndex())
 
     # -- Actions --------------------------------------------------------------
 

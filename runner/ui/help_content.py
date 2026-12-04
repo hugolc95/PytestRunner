@@ -1004,13 +1004,21 @@ and comments of the previous qualification of the project can be reused.</p>
 skipped tests, and how many tests are still to run. The tree below has one
 column per reader: <i>done</i>, the number of failed tests, a percentage when
 a group is partly run, or <i>not run</i>. Expand a group down to its tests and
-parameters. The filters <b>Failed</b>, <b>Not run</b> and
-<b>Readers disagree</b> and the search keep only what matters.</p>
+parameters. The filters <b>Failed</b>, <b>Failed, no ticket</b>, <b>Not run</b> and
+<b>Readers disagree</b> and the search keep only what matters. <i>Failed, no
+ticket</i> lists failures nobody has analysed yet: a ticket on the test or on one
+of its groups takes it off the list.</p>
 <p>For each test, the latest run wins. Within one run, a repeated test keeps
 its worst verdict. A NOT RUN never replaces an earlier verdict.</p>
-<p>Select a row to see its verdict and recent history on each reader, and to
-type its Jira ticket and comment. They are saved as you type and shown in the
-tree. A ticket can also go on a whole group.</p>
+<p>Select a row to see its verdict on each reader and the recent runs behind it,
+and to type its Jira ticket and comment. They are saved as you type and shown in
+the tree. A ticket can go on a whole group, and a row can have several tickets
+(CARD-1, CARD-2). Tickets already used in the project are suggested as you type.
+A group without its own ticket shows those of its tests in grey (↳ CARD-12).</p>
+<p>To link a known defect to several tests at once, select them (Ctrl+click,
+Shift+click), right-click and choose <b>Link Jira ticket</b>: pick a ticket
+already used in the project, or <b>New ticket…</b>. <b>Remove Jira tickets</b>
+clears them from the selected rows.</p>
 <p><b>Run missing</b> and <b>Rerun failed</b> pick a reader, check the tests in
 Run Tests and start a normal run; the qualification updates when it is archived.
 <b>Runs used…</b> lists the runs that count; uncheck one to leave it out, for
@@ -1025,7 +1033,9 @@ Fixed, Still failing, New and Not rerun, and the detail panel shows both
 verdicts. Choose <b>Stop comparing</b> in the same menu to go back.</p>
 <p><b>Export Excel</b> writes a complete workbook to share, as often as you
 like. <i>Overview</i> shows each reader's coverage, the main groups per reader
-and the failed tests with their Jira tickets and comments. Then one sheet per
+and the failed tests with their Jira tickets and comments. <i>Jira</i> lists each
+ticket with the groups, tests and parameters linked to it and their verdicts per
+reader. Then one sheet per
 level: <i>Groups</i>, <i>Sub-groups</i>, <i>Files</i>, <i>Tests</i> and
 <i>Parameters</i>, each with one verdict column per reader, Jira and Comment.
 Delete the sheets you do not need. <i>Runs</i> lists the runs that count. The workbook is never read back: notes are typed on this page.

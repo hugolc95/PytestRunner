@@ -177,8 +177,8 @@ def test_export_excel_from_the_page_in_the_background(window, qtbot, tmp_path, m
     assert page.export_button.text() == 'Exporting…' and not page.export_button.isEnabled()
     qtbot.waitUntil(lambda: page.export_worker is None, timeout=30000)
     assert opened == [destination] and page.export_button.isEnabled()
-    assert load_workbook(destination).sheetnames == ['Overview', 'Groups', 'Sub-groups', 'Files', 'Tests',
-                                                     'Parameters', 'Runs']
+    assert load_workbook(destination).sheetnames == ['Overview', 'Jira', 'Groups', 'Sub-groups', 'Files',
+                                                     'Tests', 'Parameters', 'Runs']
     assert window.settings.value(page.export_key()) == str(destination.parent)
 
 
@@ -216,8 +216,8 @@ def test_compare_two_versions_on_common_readers(window, qtbot, tmp_path, monkeyp
     page.export()
     qtbot.waitUntil(lambda: page.export_worker is None, timeout=30000)
     book = load_workbook(destination)
-    assert book.sheetnames == ['Overview', 'Comparison', 'Groups', 'Sub-groups', 'Files', 'Tests',
-                               'Parameters', 'Runs']
+    assert book.sheetnames == ['Overview', 'Comparison', 'Jira', 'Groups', 'Sub-groups', 'Files',
+                               'Tests', 'Parameters', 'Runs']
     lines = [row for row in book['Comparison'].iter_rows(min_row=7, values_only=True) if row[0]]
     assert lines[0][:2] == ('test_card.py / test_read', 'PASSED → FAILED · Regression')
     page.compare_with(None)
@@ -236,3 +236,52 @@ def test_detail_says_what_a_recent_skip_hides(window, qtbot):
     # Un groupe resume chaque run : combien de tests et quels verdicts.
     page.view.setCurrentIndex(page.proxy.index(0, 0))
     assert page.detail_runs.topLevelItem(0).text(3) == 'SKIPPED'
+
+
+def test_link_a_known_ticket_to_several_rows_and_see_it_on_parents(window, qtbot):
+    from PySide6.QtCore import QItemSelectionModel
+    archive(window, 'a1', 10, {NODES[0]: 'FAILED', NODES[1]: 'FAILED', NODES[2]: 'PASSED'})
+    page, q = create(window, readers=('Reader A',))
+    page.view.expandAll()
+    group = page.proxy.index(0, 0)
+    jira = 3  # Name, Tests, Reader A, Jira
+    page.view.setCurrentIndex(page.proxy.index(0, 0, group))
+    page.jira.setText('https://jira.example/browse/CARD-12')
+    page._note_edited()
+    page._save_now()
+    assert page.proxy.index(0, jira, group).data() == 'CARD-12'
+    assert group.siblingAtColumn(jira).data() == '↳ CARD-12'  # Herite du test, en gris.
+    assert page.known_tickets() == ['CARD-12']
+    assert page.jira_completer.model().stringList() == ['CARD-12']
+    # Selection de deux tests en echec, puis lien vers le ticket deja connu.
+    selection = page.view.selectionModel()
+    selection.clearSelection()
+    for row in (1, 2):
+        selection.select(page.proxy.index(row, 0, group), QItemSelectionModel.Select | QItemSelectionModel.Rows)
+    page.link_ticket(page.selected_nodes(), 'CARD-12')
+    assert [page.proxy.index(r, jira, group).data() for r in range(3)] == ['CARD-12', 'CARD-12', 'CARD-12']
+    stored = {item.id: item for item in page.store.all()}[q.id]
+    assert stored.notes['test:test_card.py::test_pin']['jira'] == 'CARD-12'
+    page.unlink_tickets(page.selected_nodes())
+    assert [page.proxy.index(r, jira, group).data() for r in range(3)] == ['CARD-12', '', '']
+    page.view.setCurrentIndex(group)
+    assert 'Tickets on tests below: CARD-12' in page.detail_note.text()
+
+
+def test_failed_without_ticket_filter_empties_as_tickets_are_linked(window, qtbot):
+    from PySide6.QtCore import QItemSelectionModel
+    archive(window, 'a1', 10, {NODES[0]: 'FAILED', NODES[1]: 'FAILED', NODES[2]: 'PASSED'})
+    page, q = create(window, readers=('Reader A',))
+    page.current.notes['test:test_card.py::test_read'] = {'jira': 'CARD-1', 'comment': ''}
+    page._show_board()
+    page.filter_buttons['untriaged'].click()
+    assert [row[0] for row in rows(page)] == ['test_card.py', 'test_pin']
+    page.view.expandAll()
+    pin = page.proxy.index(0, 0, page.proxy.index(0, 0))
+    page.view.selectionModel().select(pin, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+    page.link_ticket(page.selected_nodes(), 'CARD-1')
+    assert rows(page) == []
+    # Un ticket pose sur le groupe couvre aussi ses tests.
+    page.unlink_tickets([page.model.board.nodes['test:test_card.py::test_pin']])
+    page.link_ticket([page.model.board.nodes['group:test_card.py']], 'CARD-2')
+    assert rows(page) == []
