@@ -299,3 +299,24 @@ def test_any_text_typed_in_jira_is_shown_on_folders_and_tests(window, qtbot):
     assert {item.id: item for item in page.store.all()}[q.id].notes['group:test_card.py']['jira'] == '1423'
     page.filter_buttons['untriaged'].click()
     assert rows(page) == []
+
+
+def test_link_menu_offers_tickets_typed_on_other_tests(window, qtbot, monkeypatch):
+    from PySide6.QtCore import QItemSelectionModel
+    from PySide6.QtWidgets import QMenu
+    archive(window, 'a1', 10, {NODES[0]: 'FAILED', NODES[1]: 'FAILED'})
+    page, q = create(window, readers=('Reader A',))
+    page.view.expandAll()
+    group = page.proxy.index(0, 0)
+    page.view.setCurrentIndex(page.proxy.index(0, 0, group))
+    qtbot.keyClicks(page.jira, '1423')
+    qtbot.waitUntil(lambda: page.saved.text() == 'Saved', timeout=5000)
+    assert page.jira_completer.model().stringList() == ['1423']
+    pin = page.proxy.index(1, 0, group)
+    page.view.selectionModel().select(pin, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+    menu = page.ticket_menu(page.selected_nodes())
+    link = menu.actions()[0].menu()
+    assert [action.text() for action in link.actions() if not action.isSeparator()] == ['1423', 'New ticket…']
+    link.actions()[0].trigger()
+    assert page.proxy.index(1, 3, group).data() == '1423'
+    menu.deleteLater()

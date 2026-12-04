@@ -560,22 +560,36 @@ def ticket_urls(notes_list):
     return urls
 
 
+def ticket_entries(text):
+    """Tickets d'un champ, tels qu'on les reutilise.
+
+    Les cles Jira (CARD-12, liens /browse/) sont reconnues ; une saisie libre
+    (« 1423 », « voir Paul ») est gardee telle quelle, morceau par morceau :
+    sans cela, ces tickets n'etaient jamais proposes a la reutilisation.
+    """
+    keys = ticket_keys(text)
+    if keys:
+        return keys
+    return [part.strip() for part in re.split(r'[,;\n]', text or '') if part.strip()]
+
+
 def known_tickets(qualifications):
     """Tickets deja utilises dans le projet, les plus frequents d'abord."""
     counts = Counter()
     for q in qualifications:
         for note in q.notes.values():
-            counts.update(ticket_keys(note.get('jira', '')))
+            counts.update(ticket_entries(note.get('jira', '')))
     return [key for key, _ in counts.most_common()]
 
 
 def link_ticket(qualification, keys, ticket):
     """Ajoute un ticket a des lignes ; un ticket deja present n'est pas double."""
+    wanted = {entry.casefold() for entry in ticket_entries(ticket)} or {ticket.strip().casefold()}
     for key in keys:
         note = dict(qualification.notes.get(key, {'jira': '', 'comment': ''}))
-        current = ticket_keys(note.get('jira', ''))
-        if ticket.upper() not in current:
-            note['jira'] = ', '.join(filter(None, [note.get('jira', '').strip(), ticket]))
+        current = {entry.casefold() for entry in ticket_entries(note.get('jira', ''))}
+        if not wanted <= current:
+            note['jira'] = ', '.join(filter(None, [note.get('jira', '').strip(), ticket.strip()]))
         qualification.notes[key] = note
 
 

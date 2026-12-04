@@ -1235,9 +1235,15 @@ class QualificationPage(QWidget):
         return [self.proxy.mapToSource(index).internalPointer() for index in rows]
 
     def _context_menu(self, position):
-        nodes = self.selected_nodes()
+        menu = self.ticket_menu(self.selected_nodes())
+        if menu is not None:
+            menu.exec(self.view.viewport().mapToGlobal(position))
+            menu.deleteLater()
+
+    def ticket_menu(self, nodes):
+        """Menu Jira des lignes choisies ; construit a part pour etre verifie sans l'ouvrir."""
         if not nodes or self.current is None:
-            return
+            return None
         menu = QMenu(self.view)
         count = f'{len(nodes)} rows' if len(nodes) > 1 else nodes[0].name
         link = menu.addMenu(f'Link Jira ticket to {count}')
@@ -1248,8 +1254,8 @@ class QualificationPage(QWidget):
             link.addSeparator()
         link.addAction('New ticket…', lambda: self.new_ticket(nodes))
         remove = menu.addAction('Remove Jira tickets', lambda: self.unlink_tickets(nodes))
-        remove.setEnabled(any(getattr(node, 'own_tickets', None) for node in nodes))
-        menu.exec(self.view.viewport().mapToGlobal(position))
+        remove.setEnabled(any(getattr(node, 'own_text', '') for node in nodes))
+        return menu
 
     def new_ticket(self, nodes):
         ticket, ok = QInputDialog.getText(self, 'Link Jira ticket', 'Jira ticket or link:')

@@ -233,3 +233,15 @@ def test_tickets_go_up_to_parents_and_are_indexed(tmp_path):
     assert qs.known_tickets([q]) == ['CARD-7', 'CARD-9']
     qs.unlink_tickets(q, ['test:tests/test_atr.py::test_cold'])
     assert 'test:tests/test_atr.py::test_cold' not in q.notes
+
+
+def test_free_text_tickets_are_offered_again_and_not_doubled(tmp_path):
+    _, q = qualification(tmp_path)
+    q.notes['test:a'] = {'jira': '1423', 'comment': ''}
+    q.notes['test:b'] = {'jira': 'voir Paul; 1423', 'comment': ''}
+    q.notes['test:c'] = {'jira': 'https://jira.example/browse/CARD-9', 'comment': ''}
+    assert qs.known_tickets([q]) == ['1423', 'voir Paul', 'CARD-9']
+    qs.link_ticket(q, ['test:a', 'test:d'], '1423')
+    assert q.notes['test:a']['jira'] == '1423' and q.notes['test:d']['jira'] == '1423'
+    qs.link_ticket(q, ['test:c'], 'card-9')  # Deja present sous forme de lien.
+    assert q.notes['test:c']['jira'] == 'https://jira.example/browse/CARD-9'
