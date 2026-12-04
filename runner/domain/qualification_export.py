@@ -21,7 +21,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter as letter
 
 from runner.domain.models import Kind
-from runner.domain.qualification_store import (BAD, CHANGE_STATES, CHANGES, run_date, run_label, ticket_keys,
+from runner.domain.qualification_store import (BAD, CHANGE_STATES, CHANGES, run_date, run_label, ticket_entries,
                                                ticket_urls)
 from runner.domain.xlsx_brand import BLUE, RED
 
@@ -173,7 +173,9 @@ def _tickets(board, notes):
     own, below = {}, {}
 
     def visit(node):
-        own[node.key] = ticket_keys(notes.get(node.key, {}).get('jira', ''))
+        # Toute saisie compte (« jira22 », « 1423 ») : seules les cles CARD-12 etaient
+        # reprises, et la feuille Jira restait vide malgre des tests annotes.
+        own[node.key] = ticket_entries(notes.get(node.key, {}).get('jira', ''))
         found = []
         for child in node.children:
             for key in visit(child):

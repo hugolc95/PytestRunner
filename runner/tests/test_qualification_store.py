@@ -245,3 +245,22 @@ def test_free_text_tickets_are_offered_again_and_not_doubled(tmp_path):
     assert q.notes['test:a']['jira'] == '1423' and q.notes['test:d']['jira'] == '1423'
     qs.link_ticket(q, ['test:c'], 'card-9')  # Deja present sous forme de lien.
     assert q.notes['test:c']['jira'] == 'https://jira.example/browse/CARD-9'
+
+
+def test_free_text_tickets_reach_parents_and_the_excel_jira_sheet(tmp_path):
+    from openpyxl import load_workbook
+    from runner.domain.qualification_export import export_xlsx
+    _, q = qualification(tmp_path)
+    tracker = qs.Tracker(q)
+    entries = [run(tmp_path, 'a', 10, {NODES[0]: 'FAILED', NODES[1]: 'PASSED'})]
+    tracker.update(entries)
+    board = qs.build_board(NODES, tracker)
+    q.notes['test:tests/test_atr.py::test_cold'] = {'jira': 'jira22', 'comment': 'seen'}
+    q.notes['group:tests / test_cl.py'] = {'jira': 'jira45', 'comment': ''}
+    qs.annotate_tickets(board, q.notes)
+    assert board.nodes['group:tests / test_atr.py'].child_tickets == ['jira22']
+    destination = tmp_path / 'export.xlsx'
+    export_xlsx(destination, q, board, {r: tracker.runs(entries, r) for r in q.readers})
+    jira = [row[:3] for row in load_workbook(destination)['Jira'].iter_rows(min_row=7, values_only=True) if row[0]]
+    assert jira == [('jira22', '1 row', None), ('tests / test_atr.py / test_cold', 'Test', 'FAILED'),
+                    ('jira45', '1 row', None), ('tests / test_cl.py', 'File', 'not run')]
